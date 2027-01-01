@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Pink badge circle -->
+    <path
+        android:fillColor="#D68499"
+        android:pathData="M54,24a30,30 0,1 0,0 60a30,30 0,1 0,0 -60z" />
+    <!-- Dark ring -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#4F3A35"
+        android:strokeWidth="3.2"
+        android:pathData="M54,27.5a26.5,26.5 0,1 0,0 53a26.5,26.5 0,1 0,0 -53z" />
+    <!-- Text lines -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M37,45h34v4.2h-34z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M34,52.5h40v4.2h-40z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M44,60h20v4.2h-20z" />
+    <!-- Sparkle -->
+    <path
+        android:fillColor="#4DD0E1"
+        android:pathData="M79,25l2.4,5.6l5.6,2.4l-5.6,2.4l-2.4,5.6l-2.4,-5.6l-5.6,-2.4l5.6,-2.4z" />
+</vector>

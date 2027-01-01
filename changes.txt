@@ -1,0 +1,26 @@
+Snappy Edit — change log
+========================
+2027-01-01  v1.0.0  Initial release
+- Created full Android app project (Kotlin + Jetpack Compose, dark centred theme, minSdk 26).
+- Photo editor: filters/presets, brightness/contrast/saturation/hue/warmth/vignette, selective recolour
+  with tolerance/strength, full HSV/alpha/hex/preset colour picker, unlimited text/emoji/sticker overlays
+  with drag, pinch resize/rotate, size/opacity/rotation sliders, animations, delete, live preview.
+- Reference Telegram-style circle badge implemented exactly: pink circle fill (#D68499 @ 88%),
+  dark ring (#4F3A35), condensed bold white uppercase multi-line text with underline, resizable/recolourable.
+- Sticker system: built-in vector stickers (star, heart, arrow, speech bubble, sparkles, burst, ring) and
+  custom PNG/JPG/WEBP sticker upload stored in-app; emoji picker with custom symbols.
+- Video editor: ExoPlayer preview, timeline with trim start/end, playhead, draggable/resizable/edge-trimmable
+  overlay bars, overlay start/end timing, animations, speed 0.25x-4x (video+audio), mute, filters,
+  selective recolour GPU shader via Media3 Transformer, export MP4 to Download/SnappyEdit.
+- Photos -> animated GIF: custom pure-Kotlin GIF89a LZW encoder, fixed 256-colour palette, transitions
+  (fade, crossfade, slide, zoom, wipe), fps/size/fit/loop settings, filters, recolour, overlays, timing.
+- Photos -> MP4: Media3 Transformer image-sequence export with fade transitions, filters, recolour, overlays.
+- Persistent last-used settings + named profiles (save/apply/delete) for filters, recolour, overlay templates,
+  slideshow and video options.
+- About screen: Made by jnetai.com, full version number matching release tag, Check for update via GitHub API
+  with automatic fallback to opening latest release page, Share App.
+- Permanent diagnostics: stable error codes (SE-*), logcat + rotating log file, stack traces, global crash
+  handler, in-app Diagnostics screen with copy/clear/refresh and error catalogue.
+- GitHub Actions workflow builds debug + signed release APK with shared JNet release keystore, publishes
+  release on v* tags, uploads SnappyEdit.apk artifact.
+- Added README (repository URL under title), launcher icon, themes, file provider for sharing, changes.txt.

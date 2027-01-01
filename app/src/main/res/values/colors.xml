@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#0F1115</color>
+    <color name="snappy_background">#0F1115</color>
+    <color name="snappy_accent">#FF6B9D</color>
+</resources>

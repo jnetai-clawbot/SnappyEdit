@@ -1,0 +1,137 @@
+name: Build Snappy Edit APK
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: snappy-edit-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build debug and signed release APK
+    runs-on: ubuntu-latest
+
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: >-
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
+            cmdline-tools;latest
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - name: Grant execute permission for Gradle wrapper
+        run: chmod +x ./gradlew
+
+      - name: Decode release keystore
+        if: env.ANDROID_KEYSTORE_BASE64 != ''
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+          echo "Keystore decoded to $RUNNER_TEMP/release.keystore"
+
+      - name: Build debug APK
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Build release APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Name and collect APKs
+        run: |
+          ls -la app/build/outputs/apk/debug/ app/build/outputs/apk/release/
+          RELEASE_APK="$(ls app/build/outputs/apk/release/*.apk | head -n 1)"
+          DEBUG_APK="$(ls app/build/outputs/apk/debug/*.apk | head -n 1)"
+          mkdir -p out
+          cp "$RELEASE_APK" out/SnappyEdit.apk
+          cp "$DEBUG_APK" out/SnappyEdit-debug.apk
+          VERSION="$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts | head -n 1)"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "Built Snappy Edit v$VERSION"
+          if [ -n "${ANDROID_KEYSTORE_PATH:-}" ]; then
+            echo "SIGNING=release keystore" >> "$GITHUB_ENV"
+          else
+            echo "SIGNING=debug fallback signing (keystore secret missing)" >> "$GITHUB_ENV"
+          fi
+
+      - name: Verify APK signature
+        run: |
+          APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner | sort -V | tail -n 1)"
+          "$APKSIGNER" verify --print-certs out/SnappyEdit.apk | head -n 8
+
+      - name: Write release notes
+        run: |
+          {
+            echo "Snappy Edit v${VERSION}"
+            echo ""
+            echo "Made by jnetai.com"
+            echo "Repository: https://github.com/jnetai-clawbot/SnappyEdit"
+            echo ""
+            echo "Built automatically by GitHub Actions on ubuntu-latest."
+            echo "Signing: ${SIGNING}."
+            echo ""
+            echo "Highlights"
+            echo "- Photo editor: filters, selective recolour, unlimited text/emoji/sticker overlays with move, resize, rotate, opacity and animations."
+            echo "- Reference Telegram-style circle badge with pink fill, dark ring, condensed white uppercase text and underline."
+            echo "- Video editor: timeline overlays with start/end times, drag/resize/rotate on preview, trim, speed change, mute, filters, recolour shader and animations."
+            echo "- Photos to GIF / MP4 with fade, crossfade, slide, zoom and wipe transitions."
+            echo "- PNG/JPG custom sticker upload, built-in sticker pack, emoji picker and full HSV/hex colour picker."
+            echo "- Persistent last-used settings and named profiles."
+            echo "- Permanent diagnostics: error codes, logging and stack traces."
+            echo "- About section with Made by jnetai.com, full version, update check (with fallback) and share app."
+            echo ""
+            echo "Install on Android 8.0 (API 26) or newer — Samsung Galaxy S8 and newer, Google Pixel 6 and newer."
+          } > RELEASE_NOTES.md
+          cat RELEASE_NOTES.md
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SnappyEdit-APK
+          path: out/SnappyEdit.apk
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "Snappy Edit v${{ env.VERSION }}"
+          body_path: RELEASE_NOTES.md
+          files: out/SnappyEdit.apk
+          fail_on_unmatched_files: true
