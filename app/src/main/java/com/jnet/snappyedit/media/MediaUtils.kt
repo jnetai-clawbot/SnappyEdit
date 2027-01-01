@@ -169,6 +169,59 @@ object MediaUtils {
         }
     }
 
+    /**
+     * Extracts the full-resolution frame at [timeMs] (closest frame, not just sync frame) and
+     * applies rotation metadata if the retriever returned an unrotated bitmap.
+     */
+    fun videoFrameAt(context: Context, uri: Uri, timeMs: Long): Bitmap? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, uri)
+            val frame = retriever.getFrameAtTime(
+                (timeMs.coerceAtLeast(0L) * 1000L),
+                MediaMetadataRetriever.OPTION_CLOSEST
+            ) ?: return null
+            val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+                ?.toIntOrNull() ?: 0
+            if (rotation == 0 || rotation == 360) return frame
+            val rawW = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                ?.toIntOrNull() ?: frame.width
+            val rawH = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                ?.toIntOrNull() ?: frame.height
+            val swapped = rotation == 90 || rotation == 270
+            val expectedW = if (swapped) rawH else rawW
+            val expectedH = if (swapped) rawW else rawH
+            // If dimensions already match the display (rotated) dimensions, the retriever applied it.
+            if (frame.width == expectedW && frame.height == expectedH && expectedW != rawW) {
+                return frame
+            }
+            if (frame.width != rawW || frame.height != rawH) {
+                // Unknown orientation state; prefer dimensions that match the expected display size.
+                if (frame.width == expectedW && frame.height == expectedH) return frame
+            }
+            val matrix = Matrix()
+            matrix.postRotate(rotation.toFloat())
+            val rotated = Bitmap.createBitmap(
+                frame, 0, 0, frame.width, frame.height, matrix, true
+            )
+            if (rotated !== frame) frame.recycle()
+            rotated
+        } catch (t: Throwable) {
+            Diag.error(
+                ErrorCodes.VID_META,
+                "MediaUtils",
+                "Unable to extract full frame at ${timeMs}ms from $uri",
+                t
+            )
+            null
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     fun saveBytesToDownloads(
         context: Context,
         displayName: String,

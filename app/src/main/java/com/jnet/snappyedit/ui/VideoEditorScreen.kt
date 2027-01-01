@@ -87,6 +87,7 @@ import com.jnet.snappyedit.model.RecolorSettings
 import com.jnet.snappyedit.model.VideoSettings
 import com.jnet.snappyedit.model.VoiceOverClip
 import com.jnet.snappyedit.render.AudioTrackRequest
+import com.jnet.snappyedit.render.ImageEffects
 import com.jnet.snappyedit.render.OverlayRenderer
 import com.jnet.snappyedit.render.VideoExportRequest
 import com.jnet.snappyedit.render.VideoExporter
@@ -102,6 +103,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.text.SimpleDateFormat
@@ -155,6 +157,8 @@ fun VideoEditorScreen(uri: Uri, onBack: () -> Unit) {
     var busyProgress by remember { mutableStateOf<Float?>(null) }
     var resultMessage by remember { mutableStateOf<String?>(null) }
     var resultUri by remember { mutableStateOf<Uri?>(null) }
+    var resultTitle by remember { mutableStateOf("Video exported") }
+    var resultMime by remember { mutableStateOf("video/mp4") }
     var showTargetColors by remember { mutableStateOf(false) }
     var showReplaceColors by remember { mutableStateOf(false) }
 
@@ -597,6 +601,78 @@ fun VideoEditorScreen(uri: Uri, onBack: () -> Unit) {
         }
     }
 
+    fun saveSnapshot() {
+        val info = videoInfo
+        val file = inputFile
+        if (info == null || file == null) {
+            errorMessage = "No video loaded yet (${ErrorCodes.IMG_EXPORT})."
+            return
+        }
+        val positionMs = currentMs.coerceIn(0L, info.durationMs.coerceAtLeast(0L))
+        stopAudioPreview()
+        busyTitle = "Saving snapshot"
+        busyMessage = "Extracting the video frame at ${MediaUtils.formatTimeMs(positionMs)} (video content only) and applying current filters/recolour/overlays…"
+        busyProgress = null
+        scope.launch {
+            try {
+                val outcome = withContext(Dispatchers.IO) {
+                    val raw = MediaUtils.videoFrameAt(context, Uri.fromFile(file), positionMs)
+                        ?: throw IOException("Could not extract a frame at ${positionMs}ms")
+                    var cur: Bitmap = raw
+                    if (maxOf(cur.width, cur.height) > 2560) {
+                        val scaled = ImageEffects.scaleCopy(cur, 2560)
+                        if (scaled !== cur) cur.recycle()
+                        cur = scaled
+                    }
+                    val processed = ImageEffects.processImage(cur, filter)
+                    if (processed !== cur) {
+                        cur.recycle()
+                        cur = processed
+                    }
+                    val recolored = ImageEffects.applyRecolor(cur, recolor)
+                    if (recolored !== cur) {
+                        cur.recycle()
+                        cur = recolored
+                    }
+                    val composed = OverlayRenderer.renderToBitmap(
+                        cur, filter, overlays.toList(), positionMs
+                    )
+                    cur.recycle()
+                    val bytes = ByteArrayOutputStream()
+                    composed.compress(Bitmap.CompressFormat.JPEG, 95, bytes)
+                    composed.recycle()
+                    val name = MediaUtils.timestampName("SnappyEdit_frame", "jpg")
+                    val saved = MediaUtils.saveBytesToDownloads(
+                        context, name, "image/jpeg", bytes.toByteArray()
+                    )
+                    Triple(name, saved, positionMs)
+                }
+                val name = outcome.first
+                val saved = outcome.second
+                val pos = outcome.third
+                if (saved == null) {
+                    errorMessage = "Snapshot extracted but could not be written to Downloads ($name) (${ErrorCodes.IMG_EXPORT})."
+                } else {
+                    resultTitle = "Snapshot saved"
+                    resultMime = "image/jpeg"
+                    resultUri = saved
+                    resultMessage = "Frame at ${MediaUtils.formatTimeMs(pos)} saved to Downloads/SnappyEdit/$name"
+                    Diag.info(
+                        ErrorCodes.IMG_EXPORT,
+                        "VideoEditor",
+                        "Saved video snapshot $name at ${pos}ms"
+                    )
+                }
+            } catch (t: Throwable) {
+                Diag.error(ErrorCodes.IMG_EXPORT, "VideoEditor", "Video snapshot failed", t)
+                errorMessage = "Snapshot failed (${ErrorCodes.IMG_EXPORT}): ${t.message ?: t.javaClass.simpleName}"
+            } finally {
+                busyTitle = null
+                busyProgress = null
+            }
+        }
+    }
+
     fun exportVideo() {
         val info = videoInfo
         val file = inputFile
@@ -673,6 +749,8 @@ fun VideoEditorScreen(uri: Uri, onBack: () -> Unit) {
                 if (saved == null) {
                     errorMessage = "Video encoded but could not be copied to Downloads ($name) (${ErrorCodes.VID_EXPORT})."
                 } else {
+                    resultTitle = "Video exported"
+                    resultMime = "video/mp4"
                     resultUri = saved
                     resultMessage = "Video saved to Downloads/SnappyEdit/$name"
                     Diag.info(ErrorCodes.VID_EXPORT, "VideoEditor", "Exported video $name")
@@ -697,6 +775,12 @@ fun VideoEditorScreen(uri: Uri, onBack: () -> Unit) {
             subtitle = if (videoInfo != null) "${overlays.size} overlay(s) • ${speed}x • ${MediaUtils.formatTimeMs(videoInfo!!.durationMs)}" else "Preparing video…",
             onBack = onBack
         ) {
+            ActionButton(
+                text = "Snapshot",
+                enabled = videoInfo != null && inputFile != null && busyTitle == null && !isRecording,
+                onClick = { saveSnapshot() }
+            )
+            Spacer(modifier = Modifier.width(6.dp))
             ActionButton(
                 text = "Export",
                 primary = true,
@@ -1296,10 +1380,18 @@ fun VideoEditorScreen(uri: Uri, onBack: () -> Unit) {
     if (resultMessage != null) {
         val savedUri = resultUri
         ResultDialog(
-            title = "Video exported",
+            title = resultTitle,
             message = resultMessage!!,
             onShare = if (savedUri != null) {
-                { MediaUtils.shareFile(context, savedUri, "video/mp4", "Share exported video") }
+                {
+                    val mime = resultMime
+                    MediaUtils.shareFile(
+                        context,
+                        savedUri,
+                        mime,
+                        if (mime == "image/jpeg") "Share video snapshot" else "Share exported video"
+                    )
+                }
             } else null,
             onDismiss = {
                 resultMessage = null
