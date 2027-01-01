@@ -558,12 +558,12 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                             Spacer(modifier = Modifier.height(6.dp))
                             ChipRow(
                                 items = listOf(
-                                    0 to "Original",
-                                    720 to "720 px",
-                                    1080 to "1080 px",
-                                    1440 to "1440 px",
-                                    2048 to "2048 px",
-                                    4096 to "4096 px"
+                                    "0" to "Original",
+                                    "720" to "720 px",
+                                    "1080" to "1080 px",
+                                    "1440" to "1440 px",
+                                    "2048" to "2048 px",
+                                    "4096" to "4096 px"
                                 ),
                                 selected = geometry.resizeLongEdge.toString(),
                                 onSelect = { value ->
