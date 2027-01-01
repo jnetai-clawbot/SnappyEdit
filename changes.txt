@@ -125,3 +125,12 @@ Snappy Edit — change log
 - Fixed missing Row/width imports in slideshow preview UI, then v1.3.0 build (run 53169984333) and
   release (run 53170364845) succeeded on GitHub Actions.
 - Release asset copied to apk/SnappyEdit.apk and Backup/SnappyEdit-v1.3.0.apk; earlier backups untouched.
+
+2027-01-01  v1.3.1  GIF export colour fidelity (remove cartoon/posterised look)
+- Exported GIFs previously used a fixed 216-colour web-safe cube + 40 greys palette for every frame,
+  causing visible posterisation / "cartoon style" colours compared with the true-colour preview.
+- Reworked GifEncoder to build a per-frame adaptive 256-colour palette using median-cut
+  quantisation over the frame's actual pixels (RGB555 histogram -> weighted average palette entries)
+  and write it as a GIF local colour table (packed 0x87) per frame. Pixels map to nearest palette
+  colour with a 15-bit bucket cache for speed. LZW/muxing unchanged (previous code-size fix retained).
+- Exported GIF colours now closely match the live preview; version 1.3.1 / versionCode 7.
