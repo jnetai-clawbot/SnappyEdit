@@ -33,8 +33,13 @@ object MediaUtils {
     fun loadBitmap(context: Context, uri: Uri, maxDim: Int = 2048): Bitmap {
         val resolver = context.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        val boundsStream = resolver.openInputStream(uri)
             ?: throw IOException("Unable to open image URI: $uri")
+        boundsStream.use { stream ->
+            // decodeStream intentionally returns null when inJustDecodeBounds=true;
+            // the dimensions are written into the Options object instead.
+            BitmapFactory.decodeStream(stream, null, bounds)
+        }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
             throw IOException("Selected file is not a readable image: $uri")
         }

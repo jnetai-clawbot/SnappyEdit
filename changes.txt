@@ -34,3 +34,11 @@ Snappy Edit — change log
 - Copied release APK to local apk/SnappyEdit.apk and Backup/SnappyEdit-v1.0.0.apk
   (SHA-256 e5ec4021548fbb6f7214a1b2d33ded83272dd3d66f47ec000e4a22883a84c49e).
 - Release page: https://github.com/jnetai-clawbot/SnappyEdit/releases
+
+2027-01-01  v1.0.1  Fix photo upload failure from Android photo picker
+- Root cause: MediaUtils.loadBitmap treated the null return value of BitmapFactory.decodeStream()
+  with inJustDecodeBounds=true as if the content URI stream could not be opened, throwing
+  "Unable to open image URI: content://media/picker_get_content/... (SE-IMG-1000)".
+- Fix: open the InputStream explicitly, throw only when openInputStream() returns null, and ignore
+  the expected null return from the bounds-only decode pass.
+- Bumped versionCode 2 / versionName 1.0.1 so the update installs over v1.0.0 with the same keystore.
