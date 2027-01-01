@@ -79,6 +79,7 @@ import com.jnet.snappyedit.model.OverlayItem
 import com.jnet.snappyedit.model.OverlayKind
 import com.jnet.snappyedit.model.RecolorSettings
 import com.jnet.snappyedit.model.VideoSettings
+import com.jnet.snappyedit.render.OverlayRenderer
 import com.jnet.snappyedit.render.VideoExportRequest
 import com.jnet.snappyedit.render.VideoExporter
 import com.jnet.snappyedit.ui.theme.AccentCyan
