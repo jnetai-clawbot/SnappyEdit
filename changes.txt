@@ -166,3 +166,5 @@ Snappy Edit — change log
   to FilterSettings JSON, presets ("Beautify", "Cartoon"), processImage pipeline and shared
   FilterSliders (photo/GIF); B&W/Noir etc presets list now includes 18 looks.
 - Version 1.4.0 / versionCode 9; v1.3.2 backup retained.
+- v1.4.0 build run 53186563376 and release run succeeded; release asset copied to apk/SnappyEdit.apk
+  and Backup/SnappyEdit-v1.4.0.apk (earlier backups untouched).
