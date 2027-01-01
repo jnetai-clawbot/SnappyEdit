@@ -91,3 +91,12 @@ Snappy Edit — change log
 - Centered the editing canvas: BoxWithConstraints for photo, slideshow and video previews now uses
   contentAlignment = Alignment.Center so portrait/landscape media is centered instead of left/top.
 - Version 1.2.0 / versionCode 4; v1.1.0 backup retained.
+
+2027-01-01  v1.2.1  Guaranteed centred canvases everywhere
+- Added shared CenteredCanvasHost composable: a Box + BoxWithConstraints with center alignment that
+  fits the canvas to the largest size preserving aspect ratio and centres it horizontally and
+  vertically within the preview area.
+- Switched photo editor (normal + Crop/Rotate canvas), slideshow editor preview and video editor
+  preview (PlayerView + overlay canvas) to CenteredCanvasHost, removing per-screen aspect fitting.
+- Ensures the video canvas and every editor canvas stays centred on all screen sizes/aspect ratios.
+- Version 1.2.1 / versionCode 5; v1.2.0 backup will be retained in Backup folder after release.

@@ -426,15 +426,12 @@ fun VideoEditorScreen(uri: Uri, onBack: () -> Unit) {
                 }
             } else if (info != null) {
                 val aspect = info.width.toFloat() / info.height.toFloat().coerceAtLeast(1f)
-                BoxWithConstraints(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val boxAspect = maxWidth.value / maxHeight.value.coerceAtLeast(0.01f)
-                    val sizeModifier = if (aspect >= boxAspect) Modifier.fillMaxWidth() else Modifier.fillMaxHeight()
+                CenteredCanvasHost(
+                    aspectRatio = aspect,
+                    modifier = Modifier.fillMaxSize()
+                ) { canvasModifier ->
                     Box(
-                        modifier = sizeModifier
-                            .aspectRatio(aspect)
+                        modifier = canvasModifier
                             .clip(RoundedCornerShape(14.dp))
                             .background(Color.Black)
                     ) {

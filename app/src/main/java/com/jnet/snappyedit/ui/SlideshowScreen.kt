@@ -360,11 +360,10 @@ fun SlideshowScreen(uris: List<Uri>, onBack: () -> Unit) {
                 }
             } else if (bmp != null) {
                 val aspect = bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f)
-                BoxWithConstraints(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val boxAspect = maxWidth.value / maxHeight.value.coerceAtLeast(0.01f)
+                CenteredCanvasHost(
+                    aspectRatio = aspect,
+                    modifier = Modifier.fillMaxSize()
+                ) { canvasModifier ->
                     val displayFilter = FilterSettings(vignette = filter.vignette)
                     val displayBitmap = recoloredPoster ?: bmp
                     OverlayCanvas(
@@ -374,7 +373,7 @@ fun SlideshowScreen(uris: List<Uri>, onBack: () -> Unit) {
                         filter = displayFilter,
                         timeMs = null,
                         aspectRatio = aspect,
-                        modifier = if (aspect >= boxAspect) Modifier.fillMaxWidth() else Modifier.fillMaxHeight(),
+                        modifier = canvasModifier,
                         resetViewKey = "slideshow-poster",
                         onSelect = { id ->
                             selectedId = id

@@ -383,19 +383,17 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                     Text(text = "Loading photo…", color = TextSecondary, fontSize = 12.sp)
                 }
             } else if (bmp != null) {
-                BoxWithConstraints(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val boxAspect = maxWidth.value / maxHeight.value.coerceAtLeast(0.01f)
+                CenteredCanvasHost(
+                    aspectRatio = if (tab == TAB_CROP) orientedAspect else displayAspect,
+                    modifier = Modifier.fillMaxSize()
+                ) { canvasModifier ->
                     if (tab == TAB_CROP) {
                         val cropBitmap = orientedPreview ?: bmp
                         CropCanvas(
                             bitmap = cropBitmap,
                             crop = Geometry.rectOf(geometry),
                             ratioName = geometry.cropRatio,
-                            modifier = if (orientedAspect >= boxAspect) Modifier.fillMaxWidth()
-                            else Modifier.fillMaxHeight(),
+                            modifier = canvasModifier,
                             onChange = { rect -> geometry = Geometry.withRect(geometry, rect) }
                         )
                     } else {
@@ -408,8 +406,7 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                             timeMs = null,
                             aspectRatio = displayAspect,
                             resetViewKey = viewResetKey,
-                            modifier = if (displayAspect >= boxAspect) Modifier.fillMaxWidth()
-                            else Modifier.fillMaxHeight(),
+                            modifier = canvasModifier,
                             onSelect = { id ->
                                 selectedId = id
                                 if (id != null) tab = TAB_EDIT
