@@ -5,10 +5,13 @@ import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import com.jnet.snappyedit.model.FilterSettings
 import com.jnet.snappyedit.model.RecolorSettings
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -567,6 +570,30 @@ object ImageEffects {
         }
         val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         out.setPixels(pixels, 0, width, 0, 0, width, height)
+        return out
+    }
+
+    /** Bakes a radial vignette into the photo content (used before frames/watermark/export). */
+    fun applyVignette(src: Bitmap, amount: Float): Bitmap {
+        if (amount <= 0.001f) return src
+        val w = src.width
+        val h = src.height
+        if (w <= 0 || h <= 0) return src
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawBitmap(src, 0f, 0f, null)
+        val cx = w / 2f
+        val cy = h / 2f
+        val radius = hypot(w.toFloat(), h.toFloat()) * 0.62f
+        val alpha = (amount.coerceIn(0f, 1f) * 0.85f * 255f).toInt().coerceIn(0, 255)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.shader = RadialGradient(
+            cx, cy, radius.coerceAtLeast(1f),
+            intArrayOf(0x00000000, alpha shl 24),
+            floatArrayOf(0.45f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
         return out
     }
 

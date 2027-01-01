@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -44,13 +45,20 @@ import com.jnet.snappyedit.core.SettingsStore
 import com.jnet.snappyedit.media.MediaUtils
 import com.jnet.snappyedit.model.CropRatios
 import com.jnet.snappyedit.model.FilterSettings
+import com.jnet.snappyedit.model.FramePlacement
+import com.jnet.snappyedit.model.FrameSettings
+import com.jnet.snappyedit.model.FrameStyles
 import com.jnet.snappyedit.model.GeometrySettings
 import com.jnet.snappyedit.model.HealSpot
 import com.jnet.snappyedit.model.OverlayItem
 import com.jnet.snappyedit.model.OverlayKind
 import com.jnet.snappyedit.model.RecolorSettings
+import com.jnet.snappyedit.model.WatermarkPositions
+import com.jnet.snappyedit.model.WatermarkSettings
+import com.jnet.snappyedit.render.FrameProcessor
 import com.jnet.snappyedit.render.Geometry
 import com.jnet.snappyedit.render.HealProcessor
+import com.jnet.snappyedit.render.WatermarkProcessor
 import com.jnet.snappyedit.render.ImageEffects
 import com.jnet.snappyedit.render.OverlayRenderer
 import com.jnet.snappyedit.ui.theme.AccentCyan
@@ -75,7 +83,10 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
 
     var baseBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var orientedPreview by remember { mutableStateOf<Bitmap?>(null) }
+    var contentPreview by remember { mutableStateOf<Bitmap?>(null) }
     var processedPreview by remember { mutableStateOf<Bitmap?>(null) }
+    var frameSettings by remember { mutableStateOf(SettingsStore.loadFrame()) }
+    var watermarkSettings by remember { mutableStateOf(SettingsStore.loadWatermark()) }
     var loading by remember { mutableStateOf(true) }
     var filter by remember { mutableStateOf(SettingsStore.loadFilter()) }
     var recolor by remember { mutableStateOf(SettingsStore.loadRecolor()) }
@@ -97,6 +108,9 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
     var resultUri by remember { mutableStateOf<Uri?>(null) }
     var showTargetColors by remember { mutableStateOf(false) }
     var showReplaceColors by remember { mutableStateOf(false) }
+    var showFrameColor by remember { mutableStateOf(false) }
+    var showFrameAccentColor by remember { mutableStateOf(false) }
+    var showWatermarkColor by remember { mutableStateOf(false) }
     val healSpots = remember { mutableStateListOf<HealSpot>() }
     var healBrush by remember { mutableStateOf(0.02f) }
     var healZoom by remember { mutableStateOf(1f) }
@@ -111,7 +125,9 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
         recolor = recolor,
         geometry = geometry,
         overlays = overlays.toList(),
-        healSpots = healSpots.toList()
+        healSpots = healSpots.toList(),
+        frame = frameSettings,
+        watermark = watermarkSettings
     )
 
     fun pushHistory(tag: String? = null) {
@@ -136,6 +152,8 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
         overlays.addAll(snapshot.overlays)
         healSpots.clear()
         healSpots.addAll(snapshot.healSpots)
+        frameSettings = snapshot.frame
+        watermarkSettings = snapshot.watermark
         if (selectedId != null && overlays.none { it.id == selectedId }) {
             selectedId = null
         }
@@ -178,9 +196,25 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
         }
     }
 
+    fun updateFrame(newFrame: FrameSettings, tag: String? = null) {
+        if (newFrame != frameSettings) {
+            pushHistory(tag)
+            frameSettings = newFrame
+        }
+    }
+
+    fun updateWatermark(newWatermark: WatermarkSettings, tag: String? = null) {
+        if (newWatermark != watermarkSettings) {
+            pushHistory(tag)
+            watermarkSettings = newWatermark
+        }
+    }
+
     LaunchedEffect(filter) { SettingsStore.saveFilter(filter) }
     LaunchedEffect(recolor) { SettingsStore.saveRecolor(recolor) }
     LaunchedEffect(geometry) { SettingsStore.saveGeometry(geometry) }
+    LaunchedEffect(frameSettings) { SettingsStore.saveFrame(frameSettings) }
+    LaunchedEffect(watermarkSettings) { SettingsStore.saveWatermark(watermarkSettings) }
 
     LaunchedEffect(uri) {
         loading = true
@@ -230,7 +264,8 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
         if (isActive && result != null) orientedPreview = result
     }
 
-    // Step 2: crop + full filter pipeline + recolour preview.
+    // Step 2: crop + filters + recolour + heal + vignette + watermark -> content preview,
+    // then frame -> final framed preview.
     LaunchedEffect(
         orientedPreview,
         geometry.cropLeft,
@@ -239,37 +274,71 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
         geometry.cropBottom,
         filter,
         recolor,
-        healSpots.toList()
+        healSpots.toList(),
+        watermarkSettings,
+        frameSettings
     ) {
         val ori = orientedPreview ?: return@LaunchedEffect
         delay(90)
         val spotsSnapshot = healSpots.toList()
+        val wmSnapshot = watermarkSettings
+        val frameSnapshot = frameSettings
         val result = withContext(Dispatchers.Default) {
             try {
+                val intermediates = ArrayList<Bitmap>()
+                var cur: Bitmap = ori
                 val cropped = Geometry.applyCrop(ori, geometry)
-                val proc = ImageEffects.processImage(cropped, filter)
-                val rec = ImageEffects.applyRecolor(proc, recolor)
+                if (cropped !== cur) {
+                    cur = cropped
+                    intermediates.add(cropped)
+                }
+                val proc = ImageEffects.processImage(cur, filter)
+                if (proc !== cur) {
+                    cur = proc
+                    intermediates.add(proc)
+                }
+                val rec = ImageEffects.applyRecolor(cur, recolor)
+                if (rec !== cur) {
+                    cur = rec
+                    intermediates.add(rec)
+                }
                 val healed = if (spotsSnapshot.isNotEmpty()) {
-                    HealProcessor.apply(rec, spotsSnapshot)
+                    HealProcessor.apply(cur, spotsSnapshot)
                 } else {
-                    rec
+                    cur
                 }
-                val scaled = ImageEffects.scaleCopy(healed, 1200)
-                if (healed !== scaled && healed !== ori) healed.recycle()
-                if (rec !== healed && rec !== ori && rec !== scaled) rec.recycle()
-                if (proc !== rec && proc !== ori && proc !== scaled && proc !== healed) proc.recycle()
-                if (cropped !== ori && cropped !== proc && cropped !== rec &&
-                    cropped !== healed && cropped !== scaled
-                ) {
-                    cropped.recycle()
+                if (healed !== cur) {
+                    cur = healed
+                    intermediates.add(healed)
                 }
-                scaled
+                val vig = ImageEffects.applyVignette(cur, filter.vignette)
+                if (vig !== cur) {
+                    cur = vig
+                    intermediates.add(vig)
+                }
+                val wm = WatermarkProcessor.apply(cur, wmSnapshot)
+                if (wm !== cur) {
+                    cur = wm
+                    intermediates.add(wm)
+                }
+                val content = ImageEffects.scaleCopy(cur, 1200)
+                if (content !== cur) intermediates.add(content)
+                val framed = FrameProcessor.apply(content, frameSnapshot)
+                for (b in intermediates) {
+                    if (b !== content && b !== framed && b !== ori && !b.isRecycled) {
+                        b.recycle()
+                    }
+                }
+                content to framed
             } catch (t: Throwable) {
                 Diag.error(ErrorCodes.IMG_FILTER, "ImageEditor", "Photo preview processing failed", t)
                 null
             }
         }
-        if (isActive && result != null) processedPreview = result
+        if (isActive && result != null) {
+            contentPreview = result.first
+            processedPreview = result.second
+        }
     }
 
     fun persistTemplate(item: OverlayItem) {
@@ -402,8 +471,23 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                                 cur = healed
                             }
                         }
+                        val vig = ImageEffects.applyVignette(cur, filter.vignette)
+                        if (vig !== cur) {
+                            if (cur !== src) cur.recycle()
+                            cur = vig
+                        }
+                        val wm = WatermarkProcessor.apply(cur, watermarkSettings)
+                        if (wm !== cur) {
+                            if (cur !== src) cur.recycle()
+                            cur = wm
+                        }
+                        val framed = FrameProcessor.apply(cur, frameSettings)
+                        if (framed !== cur) {
+                            if (cur !== src) cur.recycle()
+                            cur = framed
+                        }
                         val composed = OverlayRenderer.renderToBitmap(
-                            cur, filter, overlays.toList(), null
+                            cur, FilterSettings(), overlays.toList(), null
                         )
                         if (cur !== src) cur.recycle()
                         val targetLongEdge = geometry.resizeLongEdge
@@ -453,6 +537,9 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
         val ch = (geometry.cropBottom - geometry.cropTop).coerceAtLeast(0.01f)
         ((it.first * cw) / (it.second * ch).coerceAtLeast(0.01f)).coerceAtLeast(0.05f)
     } ?: 1f
+    val framedAspect = processedPreview?.let {
+        if (it.height > 0) it.width.toFloat() / it.height.toFloat() else displayAspect
+    } ?: displayAspect
     val viewResetKey = "${geometry.rotation}-${geometry.flipH}-${geometry.flipV}-" +
         "${geometry.cropLeft}-${geometry.cropTop}-${geometry.cropRight}-${geometry.cropBottom}"
 
@@ -524,7 +611,10 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                 }
             } else if (bmp != null) {
                 CenteredCanvasHost(
-                    aspectRatio = if (tab == TAB_CROP && !previewMode) orientedAspect else displayAspect,
+                    aspectRatio = if (previewMode) framedAspect
+                    else if (tab == TAB_CROP) orientedAspect
+                    else if (tab == TAB_HEAL) displayAspect
+                    else framedAspect,
                     modifier = Modifier.fillMaxSize()
                 ) { canvasModifier ->
                     if (previewMode) {
@@ -533,9 +623,9 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                             bitmap = displayBitmap,
                             items = overlays,
                             selectedId = null,
-                            filter = FilterSettings(vignette = filter.vignette),
+                            filter = FilterSettings(),
                             timeMs = null,
-                            aspectRatio = displayAspect,
+                            aspectRatio = framedAspect,
                             resetViewKey = viewResetKey,
                             interactive = false,
                             modifier = canvasModifier,
@@ -555,7 +645,7 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                             }
                         )
                     } else if (tab == TAB_HEAL) {
-                        val healBitmap = processedPreview ?: orientedPreview ?: bmp
+                        val healBitmap = contentPreview ?: orientedPreview ?: bmp
                         HealCanvas(
                             bitmap = healBitmap,
                             spots = healSpots.toList(),
@@ -579,9 +669,9 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                             bitmap = displayBitmap,
                             items = overlays,
                             selectedId = selectedId,
-                            filter = FilterSettings(vignette = filter.vignette),
+                            filter = FilterSettings(),
                             timeMs = null,
-                            aspectRatio = displayAspect,
+                            aspectRatio = framedAspect,
                             resetViewKey = viewResetKey,
                             modifier = canvasModifier,
                             onSelect = { id ->
@@ -635,11 +725,13 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                     TAB_CROP to "Crop/Rotate",
                     TAB_HEAL to "Heal",
                     TAB_FILTERS to "Filters",
-                    TAB_RECOLOUR to "Recolour"
+                    TAB_RECOLOUR to "Recolour",
+                    TAB_FRAME to "Frame",
+                    TAB_WATERMARK to "Watermark"
                 ),
                 selected = tab,
                 onSelect = { newTab ->
-                    if (newTab == TAB_CROP || newTab == TAB_HEAL) selectedId = null
+                    if (newTab != TAB_ADD && newTab != TAB_EDIT) selectedId = null
                     tab = newTab
                 }
             )
@@ -975,6 +1067,146 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                                 onChange = { updateFilter(it) },
                                 extended = true
                             )
+                            SaveToProfileSection()
+                        }
+                    }
+                    TAB_FRAME -> {
+                        Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                            SectionLabel("Frame style")
+                            Spacer(modifier = Modifier.height(6.dp))
+                            ChipRow(
+                                items = FrameStyles.all,
+                                selected = frameSettings.style,
+                                onSelect = { style ->
+                                    var newFrame = frameSettings.copy(style = style)
+                                    if (style == FrameStyles.FILM_STRIP ||
+                                        style == FrameStyles.NEON ||
+                                        style == FrameStyles.POLAROID_BLACK
+                                    ) {
+                                        if (newFrame.color == 0xFFFFFFFF) {
+                                            newFrame = newFrame.copy(
+                                                color = 0xFF111111,
+                                                accentColor = 0xFFFFFFFF
+                                            )
+                                        }
+                                    }
+                                    updateFrame(newFrame)
+                                }
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            SectionLabel("Placement")
+                            Spacer(modifier = Modifier.height(6.dp))
+                            ChipRow(
+                                items = FramePlacement.all,
+                                selected = frameSettings.placement,
+                                onSelect = { updateFrame(frameSettings.copy(placement = it)) }
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Inner keeps the exported image size the same and scales the photo slightly inwards so the frame never overlaps it. Outer grows the exported canvas by the frame width so the full photo size stays untouched.",
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+                            LabeledSlider(
+                                label = "Frame width",
+                                value = frameSettings.width,
+                                valueRange = 0.005f..0.15f,
+                                onValueChange = { updateFrame(frameSettings.copy(width = it), "frame-width") },
+                                valueText = "${(frameSettings.width * 1000).roundToInt() / 10f}% of short side"
+                            )
+                            LabeledSlider(
+                                label = "Corner radius (Rounded frame)",
+                                value = frameSettings.cornerRadius,
+                                valueRange = 0f..0.2f,
+                                onValueChange = { updateFrame(frameSettings.copy(cornerRadius = it), "frame-radius") },
+                                valueText = "${(frameSettings.cornerRadius * 100).roundToInt()}% of short side"
+                            )
+                            LabeledSlider(
+                                label = "Frame opacity",
+                                value = frameSettings.opacity,
+                                valueRange = 0.05f..1f,
+                                onValueChange = { updateFrame(frameSettings.copy(opacity = it), "frame-opacity") },
+                                valueText = "${(frameSettings.opacity * 100).roundToInt()}%"
+                            )
+                            ColorSwatchRow(
+                                label = "Frame colour",
+                                color = frameSettings.color,
+                                onClick = { showFrameColor = true }
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            ColorSwatchRow(
+                                label = "Accent / line / stripe colour",
+                                color = frameSettings.accentColor,
+                                onClick = { showFrameAccentColor = true }
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            ActionButton(
+                                text = "Reset frame",
+                                onClick = { updateFrame(FrameSettings()) }
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            SaveToProfileSection()
+                        }
+                    }
+                    TAB_WATERMARK -> {
+                        Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                            SectionLabel("Watermark")
+                            Spacer(modifier = Modifier.height(6.dp))
+                            ToggleRow(
+                                label = "Enable watermark",
+                                checked = watermarkSettings.enabled,
+                                onCheckedChange = { updateWatermark(watermarkSettings.copy(enabled = it)) }
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            OutlinedTextField(
+                                value = watermarkSettings.text,
+                                onValueChange = { updateWatermark(watermarkSettings.copy(text = it), "wm-text") },
+                                label = { Text("Watermark text (line breaks allowed)", fontSize = 11.sp) },
+                                modifier = Modifier.fillMaxWidth(),
+                                maxLines = 3
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            SectionLabel("Position")
+                            Spacer(modifier = Modifier.height(6.dp))
+                            ChipRow(
+                                items = WatermarkPositions.all,
+                                selected = watermarkSettings.position,
+                                onSelect = { updateWatermark(watermarkSettings.copy(position = it)) }
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            LabeledSlider(
+                                label = "Watermark size",
+                                value = watermarkSettings.size,
+                                valueRange = 0.015f..0.15f,
+                                onValueChange = { updateWatermark(watermarkSettings.copy(size = it), "wm-size") },
+                                valueText = "${(watermarkSettings.size * 100).roundToInt()}% of short side"
+                            )
+                            LabeledSlider(
+                                label = "Watermark opacity",
+                                value = watermarkSettings.opacity,
+                                valueRange = 0.05f..1f,
+                                onValueChange = { updateWatermark(watermarkSettings.copy(opacity = it), "wm-opacity") },
+                                valueText = "${(watermarkSettings.opacity * 100).roundToInt()}%"
+                            )
+                            LabeledSlider(
+                                label = "Margin",
+                                value = watermarkSettings.margin,
+                                valueRange = 0f..0.12f,
+                                onValueChange = { updateWatermark(watermarkSettings.copy(margin = it), "wm-margin") },
+                                valueText = "${(watermarkSettings.margin * 100).roundToInt()}%"
+                            )
+                            ColorSwatchRow(
+                                label = "Watermark colour",
+                                color = watermarkSettings.color,
+                                onClick = { showWatermarkColor = true }
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            ActionButton(
+                                text = "Reset watermark",
+                                onClick = { updateWatermark(WatermarkSettings()) }
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            SaveToProfileSection()
                         }
                     }
                     else -> {
@@ -1025,6 +1257,8 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                                 text = "Reset recolour",
                                 onClick = { updateRecolor(RecolorSettings()) }
                             )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            SaveToProfileSection()
                             Spacer(modifier = Modifier.height(20.dp))
                         }
                     }
@@ -1053,6 +1287,39 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
             onPick = { color ->
                 showReplaceColors = false
                 updateRecolor(recolor.copy(replaceColor = color, enabled = true))
+            }
+        )
+    }
+    if (showFrameColor) {
+        ColorPickerDialog(
+            initialColor = frameSettings.color,
+            title = "Frame colour",
+            onDismiss = { showFrameColor = false },
+            onPick = { color ->
+                showFrameColor = false
+                updateFrame(frameSettings.copy(color = color))
+            }
+        )
+    }
+    if (showFrameAccentColor) {
+        ColorPickerDialog(
+            initialColor = frameSettings.accentColor,
+            title = "Frame accent colour",
+            onDismiss = { showFrameAccentColor = false },
+            onPick = { color ->
+                showFrameAccentColor = false
+                updateFrame(frameSettings.copy(accentColor = color))
+            }
+        )
+    }
+    if (showWatermarkColor) {
+        ColorPickerDialog(
+            initialColor = watermarkSettings.color,
+            title = "Watermark colour",
+            onDismiss = { showWatermarkColor = false },
+            onPick = { color ->
+                showWatermarkColor = false
+                updateWatermark(watermarkSettings.copy(color = color))
             }
         )
     }
@@ -1088,6 +1355,8 @@ private const val TAB_CROP = "crop"
 private const val TAB_HEAL = "heal"
 private const val TAB_FILTERS = "filters"
 private const val TAB_RECOLOUR = "recolour"
+private const val TAB_FRAME = "frame"
+private const val TAB_WATERMARK = "watermark"
 
 
 private data class EditorSnapshot(
@@ -1095,7 +1364,9 @@ private data class EditorSnapshot(
     val recolor: RecolorSettings,
     val geometry: GeometrySettings,
     val overlays: List<OverlayItem>,
-    val healSpots: List<HealSpot>
+    val healSpots: List<HealSpot>,
+    val frame: FrameSettings,
+    val watermark: WatermarkSettings
 )
 
 private class HistoryCoalescer {

@@ -462,6 +462,138 @@ data class GeometrySettings(
     }
 }
 
+object FrameStyles {
+    const val NONE = "None"
+    const val SOLID = "Solid"
+    const val POLAROID = "Polaroid"
+    const val ROUNDED = "Rounded"
+    const val DOUBLE_LINE = "Double line"
+    const val THIN_LINE = "Thin line"
+    const val FILM_STRIP = "Film strip"
+    const val POLAROID_BLACK = "Polaroid black"
+    const val DOTTED = "Dotted"
+    const val STRIPES = "Stripes"
+    const val NEON = "Neon"
+    const val VINTAGE = "Vintage"
+    const val INNER_SHADOW = "Inner shadow"
+    const val DASHED = "Dashed"
+
+    val all = listOf(
+        NONE to "None",
+        SOLID to "Solid",
+        POLAROID to "Polaroid",
+        ROUNDED to "Rounded",
+        DOUBLE_LINE to "Double line",
+        THIN_LINE to "Thin line",
+        FILM_STRIP to "Film strip",
+        POLAROID_BLACK to "Polaroid black",
+        DOTTED to "Dotted",
+        STRIPES to "Stripes",
+        NEON to "Neon",
+        VINTAGE to "Vintage",
+        INNER_SHADOW to "Inner shadow",
+        DASHED to "Dashed"
+    )
+}
+
+object FramePlacement {
+    const val INNER = "Inner"
+    const val OUTER = "Outer"
+
+    val all = listOf(
+        INNER to "Inner (keep size)",
+        OUTER to "Outer (grow image)"
+    )
+}
+
+object WatermarkPositions {
+    const val BOTTOM_RIGHT = "bottom_right"
+    const val BOTTOM_LEFT = "bottom_left"
+    const val BOTTOM_CENTER = "bottom_center"
+    const val TOP_RIGHT = "top_right"
+    const val TOP_LEFT = "top_left"
+    const val CENTER = "center"
+
+    val all = listOf(
+        BOTTOM_RIGHT to "Bottom right",
+        BOTTOM_LEFT to "Bottom left",
+        BOTTOM_CENTER to "Bottom centre",
+        TOP_RIGHT to "Top right",
+        TOP_LEFT to "Top left",
+        CENTER to "Centre"
+    )
+}
+
+data class FrameSettings(
+    val style: String = FrameStyles.NONE,
+    val placement: String = FramePlacement.INNER,
+    val width: Float = 0.04f,
+    val color: Long = 0xFFFFFFFF,
+    val accentColor: Long = 0xFF171B22,
+    val opacity: Float = 1f,
+    val cornerRadius: Float = 0.04f
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("style", style)
+        put("placement", placement)
+        put("width", width.toDouble())
+        put("color", color)
+        put("accentColor", accentColor)
+        put("opacity", opacity.toDouble())
+        put("cornerRadius", cornerRadius.toDouble())
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): FrameSettings {
+            if (obj == null) return FrameSettings()
+            return FrameSettings(
+                style = obj.optString("style", FrameStyles.NONE),
+                placement = obj.optString("placement", FramePlacement.INNER),
+                width = obj.optDouble("width", 0.04).toFloat().coerceIn(0.002f, 0.35f),
+                color = obj.optLong("color", 0xFFFFFFFF),
+                accentColor = obj.optLong("accentColor", 0xFF171B22),
+                opacity = obj.optDouble("opacity", 1.0).toFloat().coerceIn(0.05f, 1f),
+                cornerRadius = obj.optDouble("cornerRadius", 0.04).toFloat().coerceIn(0f, 0.35f)
+            )
+        }
+    }
+}
+
+data class WatermarkSettings(
+    val enabled: Boolean = false,
+    val text: String = "Snappy Edit",
+    val size: Float = 0.045f,
+    val color: Long = 0xFFFFFFFF,
+    val opacity: Float = 0.75f,
+    val position: String = WatermarkPositions.BOTTOM_RIGHT,
+    val margin: Float = 0.025f
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("enabled", enabled)
+        put("text", text)
+        put("size", size.toDouble())
+        put("color", color)
+        put("opacity", opacity.toDouble())
+        put("position", position)
+        put("margin", margin.toDouble())
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): WatermarkSettings {
+            if (obj == null) return WatermarkSettings()
+            return WatermarkSettings(
+                enabled = obj.optBoolean("enabled", false),
+                text = obj.optString("text", "Snappy Edit"),
+                size = obj.optDouble("size", 0.045).toFloat().coerceIn(0.01f, 0.5f),
+                color = obj.optLong("color", 0xFFFFFFFF),
+                opacity = obj.optDouble("opacity", 0.75).toFloat().coerceIn(0f, 1f),
+                position = obj.optString("position", WatermarkPositions.BOTTOM_RIGHT),
+                margin = obj.optDouble("margin", 0.025).toFloat().coerceIn(0f, 0.3f)
+            )
+        }
+    }
+}
+
 data class HealSpot(
     val x: Float,
     val y: Float,
@@ -587,7 +719,9 @@ data class Profile(
     val stickerTemplate: OverlayItem = Defaults.stickerTemplate(),
     val imageTemplate: OverlayItem = Defaults.imageTemplate(),
     val slideshow: SlideshowSettings = SlideshowSettings(),
-    val video: VideoSettings = VideoSettings()
+    val video: VideoSettings = VideoSettings(),
+    val frame: FrameSettings = FrameSettings(),
+    val watermark: WatermarkSettings = WatermarkSettings()
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("name", name)
@@ -600,6 +734,8 @@ data class Profile(
         put("imageTemplate", imageTemplate.toJson())
         put("slideshow", slideshow.toJson())
         put("video", video.toJson())
+        put("frame", frame.toJson())
+        put("watermark", watermark.toJson())
     }
 
     companion object {
@@ -617,7 +753,9 @@ data class Profile(
             imageTemplate = OverlayItem.fromJson(obj.optJSONObject("imageTemplate"))
                 ?: Defaults.imageTemplate(),
             slideshow = SlideshowSettings.fromJson(obj.optJSONObject("slideshow")),
-            video = VideoSettings.fromJson(obj.optJSONObject("video"))
+            video = VideoSettings.fromJson(obj.optJSONObject("video")),
+            frame = FrameSettings.fromJson(obj.optJSONObject("frame")),
+            watermark = WatermarkSettings.fromJson(obj.optJSONObject("watermark"))
         )
     }
 }

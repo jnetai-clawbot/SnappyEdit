@@ -1,5 +1,8 @@
 package com.jnet.snappyedit.ui
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,9 +24,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -40,6 +45,10 @@ import com.jnet.snappyedit.ui.theme.AppBackground
 import com.jnet.snappyedit.ui.theme.AppCardAlt
 import com.jnet.snappyedit.ui.theme.TextPrimary
 import com.jnet.snappyedit.ui.theme.TextSecondary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
 
 @Composable
 fun ProfilesScreen(onBack: () -> Unit) {
@@ -47,6 +56,44 @@ fun ProfilesScreen(onBack: () -> Unit) {
     var profileName by remember { mutableStateOf("") }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var resultTitle by remember { mutableStateOf("") }
+    var resultMessage by remember { mutableStateOf<String?>(null) }
+    var resultUri by remember { mutableStateOf<Uri?>(null) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val importSettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri == null) {
+            Diag.warn(ErrorCodes.PREF_LOAD, "Profiles", "Settings import picker cancelled")
+        } else {
+            scope.launch {
+                try {
+                    val raw = withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use {
+                            it.readText()
+                        } ?: throw IOException("Unable to open selected JSON file")
+                    }
+                    val result = withContext(Dispatchers.IO) {
+                        SettingsStore.importAllJson(raw)
+                    }
+                    if (result.success) {
+                        refresh++
+                        statusMessage = result.message
+                        resultTitle = "Settings imported"
+                        resultMessage = result.message
+                        resultUri = null
+                    } else {
+                        errorMessage = result.message
+                    }
+                } catch (t: Throwable) {
+                    Diag.error(ErrorCodes.PREF_LOAD, "Profiles", "Settings JSON import failed", t)
+                    errorMessage = "Import failed (${ErrorCodes.PREF_LOAD}): ${t.message ?: t.javaClass.simpleName}"
+                }
+            }
+        }
+    }
 
     val profiles: List<Profile> = remember(refresh) { SettingsStore.getProfiles() }
     val current: Profile = remember(refresh) { SettingsStore.currentSettingsAsProfile("Last used") }
@@ -110,6 +157,14 @@ fun ProfilesScreen(onBack: () -> Unit) {
                     SettingLine(
                         "Video",
                         "Speed ${current.video.speed}x, ${if (current.video.mute) "video audio muted" else "video audio ${(current.video.videoVolume * 100).toInt()}%"} (fade in ${current.video.videoFadeInMs}ms / out ${current.video.videoFadeOutMs}ms), music ${(current.video.musicVolume * 100).toInt()}% (fade ${current.video.musicFadeInMs}/${current.video.musicFadeOutMs}ms), voiceover ${(current.video.voiceVolume * 100).toInt()}%"
+                    )
+                    SettingLine(
+                        "Frame",
+                        "Style ${current.frame.style}, placement ${current.frame.placement}, width ${(current.frame.width * 1000).toInt() / 10f}% of short side, opacity ${(current.frame.opacity * 100).toInt()}%, colour ${ColorUtils.hex(current.frame.color)}, accent ${ColorUtils.hex(current.frame.accentColor)}"
+                    )
+                    SettingLine(
+                        "Watermark",
+                        if (current.watermark.enabled) "On — \"${current.watermark.text.replace("\n", " ")}\" at ${current.watermark.position}, size ${(current.watermark.size * 100).toInt()}%, opacity ${(current.watermark.opacity * 100).toInt()}%, colour ${ColorUtils.hex(current.watermark.color)}" else "Off"
                     )
                 }
                 Spacer(modifier = Modifier.height(12.dp))
@@ -215,6 +270,66 @@ fun ProfilesScreen(onBack: () -> Unit) {
                     }
                 }
                 Spacer(modifier = Modifier.height(12.dp))
+
+                DarkCard {
+                    SectionLabel("Backup & transfer settings (JSON)")
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Export all profiles plus the current last-used settings (filters, recolour, overlay templates, frame, watermark, slideshow and video options) to a JSON file in Downloads/SnappyEdit. Import a previously exported JSON file to restore profiles and settings on any device.",
+                        color = TextSecondary,
+                        fontSize = 11.sp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ActionButton(
+                            text = "Export settings JSON",
+                            primary = true,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                scope.launch {
+                                    try {
+                                        val outcome = withContext(Dispatchers.IO) {
+                                            val json = SettingsStore.exportAllJson().toString(2)
+                                            val name = MediaUtils.timestampName("SnappyEdit_settings", "json")
+                                            val uri = MediaUtils.saveBytesToDownloads(
+                                                context, name, "application/json",
+                                                json.toByteArray(Charsets.UTF_8)
+                                            )
+                                            name to uri
+                                        }
+                                        val name = outcome.first
+                                        val savedUri = outcome.second
+                                        if (savedUri == null) {
+                                            errorMessage = "Could not write settings JSON to Downloads (${ErrorCodes.PREF_SAVE})."
+                                        } else {
+                                            statusMessage = "Exported settings JSON: $name"
+                                            resultTitle = "Settings exported"
+                                            resultMessage = "Saved to Downloads/SnappyEdit/$name\n\nProfiles: ${profiles.size} plus all current last-used settings."
+                                            resultUri = savedUri
+                                            Diag.info(ErrorCodes.PREF_SAVE, "Profiles", "Exported settings JSON $name")
+                                        }
+                                    } catch (t: Throwable) {
+                                        Diag.error(ErrorCodes.PREF_SAVE, "Profiles", "Settings export failed", t)
+                                        errorMessage = "Export failed (${ErrorCodes.PREF_SAVE}): ${t.message ?: t.javaClass.simpleName}"
+                                    }
+                                }
+                            }
+                        )
+                        ActionButton(
+                            text = "Import settings JSON",
+                            modifier = Modifier.weight(1f),
+                            onClick = { importSettingsLauncher.launch("*/*") }
+                        )
+                    }
+                    if (statusMessage != null) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(text = statusMessage!!, color = AccentCyan, fontSize = 11.sp)
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
                 Text(
                     text = "Settings are stored locally in SharedPreferences as JSON. Corrupt or unreadable saved data automatically falls back to defaults and logs a diagnostic code (${ErrorCodes.PREF_LOAD}).",
                     color = TextSecondary,
@@ -226,6 +341,20 @@ fun ProfilesScreen(onBack: () -> Unit) {
 
     if (errorMessage != null) {
         ErrorDialog(message = errorMessage!!, onDismiss = { errorMessage = null })
+    }
+    if (resultMessage != null) {
+        val savedUri = resultUri
+        ResultDialog(
+            title = resultTitle,
+            message = resultMessage!!,
+            onShare = if (savedUri != null) {
+                { MediaUtils.shareFile(context, savedUri, "application/json", "Share settings JSON") }
+            } else null,
+            onDismiss = {
+                resultMessage = null
+                resultUri = null
+            }
+        )
     }
 }
 

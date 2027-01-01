@@ -189,3 +189,27 @@ Snappy Edit — change log
 - Version 1.4.1 / versionCode 10; v1.4.0 backup retained.
 - v1.4.1 build run 53203322928 and release run succeeded; release asset copied to apk/SnappyEdit.apk
   and Backup/SnappyEdit-v1.4.1.apk (earlier backups untouched).
+
+2027-01-01  v1.5.0  Frames (inner/outer), watermarks, save-to-profile, JSON settings export/import
+- Added FrameSettings + FrameProcessor: 13 designs (None, Solid, Polaroid, Polaroid black, Rounded,
+  Double line, Thin line, Film strip, Dotted, Stripes, Neon, Vintage, Inner shadow, Dashed).
+  Placement Inner keeps the exported image size and scales the photo slightly inwards inside the
+  frame so the frame never overlaps it; Outer grows the exported canvas by the frame width so the
+  photo stays at full size. Controls: style, placement, frame width (0.5-15% of short side), corner
+  radius, opacity, frame colour and accent colour (full HSV picker). Frame settings persist in
+  SettingsStore and profiles; undo/redo snapshot includes frame.
+- Added WatermarkSettings + WatermarkProcessor: enabled toggle, multi-line text, position (6 corners/
+  centre), size, opacity, colour (full picker) and margin. Watermark is baked onto photo content
+  before the frame; vignette is also baked before frame/watermark so frames/vignettes no longer
+  double-apply. Preview pipeline now produces contentPreview (for Heal tab and unframed coordinate
+  mapping) and framed preview (processedPreview) used by the normal/preview overlay canvas, so
+  overlays align exactly between preview and export.
+- Added SaveToProfileSection composable with profile name dialog at the bottom of Frame, Watermark,
+  Filters and Recolour panels; saves current settings/effects/frame/watermark into named profiles.
+- Added JSON settings backup/transfer in Profiles screen: "Export settings JSON" writes all
+  profiles + current last-used settings to Downloads/SnappyEdit/SnappyEdit_settings_*.json (share
+  button in result dialog); "Import settings JSON" picks a JSON file, merges/replaces profiles by
+  name and restores current settings sections (filter, geometry, recolour, overlay templates,
+  slideshow, video, frame, watermark). New SettingsStore.exportAllJson/importAllJson with
+  diagnostic logging; Profile now carries frame + watermark JSON.
+- Version 1.5.0 / versionCode 11; v1.4.1 backup retained.

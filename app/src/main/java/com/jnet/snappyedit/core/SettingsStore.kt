@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.jnet.snappyedit.model.Defaults
 import com.jnet.snappyedit.model.FilterSettings
+import com.jnet.snappyedit.model.FrameSettings
 import com.jnet.snappyedit.model.GeometrySettings
 import com.jnet.snappyedit.model.OverlayItem
 import com.jnet.snappyedit.model.OverlayKind
@@ -11,6 +12,7 @@ import com.jnet.snappyedit.model.Profile
 import com.jnet.snappyedit.model.RecolorSettings
 import com.jnet.snappyedit.model.SlideshowSettings
 import com.jnet.snappyedit.model.VideoSettings
+import com.jnet.snappyedit.model.WatermarkSettings
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -33,6 +35,8 @@ object SettingsStore {
     private const val KEY_IMAGE_TPL = "image_template"
     private const val KEY_SLIDESHOW = "slideshow"
     private const val KEY_VIDEO = "video"
+    private const val KEY_FRAME = "frame"
+    private const val KEY_WATERMARK = "watermark"
     private const val KEY_PROFILES = "profiles"
 
     private lateinit var prefs: SharedPreferences
@@ -46,6 +50,8 @@ object SettingsStore {
     private var imageCache: OverlayItem? = null
     private var slideshowCache: SlideshowSettings? = null
     private var videoCache: VideoSettings? = null
+    private var frameCache: FrameSettings? = null
+    private var watermarkCache: WatermarkSettings? = null
 
     fun init(context: Context) {
         if (::prefs.isInitialized) return
@@ -247,6 +253,50 @@ object SettingsStore {
         }
     }
 
+    // ----- frames & watermark -----
+    fun loadFrame(): FrameSettings {
+        frameCache?.let { return it }
+        ensureInit()
+        val value = Diag.guard(ErrorCodes.PREF_LOAD, "SettingsStore", FrameSettings()) {
+            val raw = prefs.getString(KEY_FRAME, null)
+            if (raw.isNullOrBlank()) FrameSettings() else FrameSettings.fromJson(JSONObject(raw))
+        }
+        frameCache = value
+        return value
+    }
+
+    fun saveFrame(settings: FrameSettings) {
+        frameCache = settings
+        ensureInit()
+        try {
+            prefs.edit().putString(KEY_FRAME, settings.toJson().toString()).apply()
+        } catch (t: Throwable) {
+            Diag.error(ErrorCodes.PREF_SAVE, "SettingsStore", "Unable to save frame settings", t)
+        }
+    }
+
+    fun loadWatermark(): WatermarkSettings {
+        watermarkCache?.let { return it }
+        ensureInit()
+        val value = Diag.guard(ErrorCodes.PREF_LOAD, "SettingsStore", WatermarkSettings()) {
+            val raw = prefs.getString(KEY_WATERMARK, null)
+            if (raw.isNullOrBlank()) WatermarkSettings()
+            else WatermarkSettings.fromJson(JSONObject(raw))
+        }
+        watermarkCache = value
+        return value
+    }
+
+    fun saveWatermark(settings: WatermarkSettings) {
+        watermarkCache = settings
+        ensureInit()
+        try {
+            prefs.edit().putString(KEY_WATERMARK, settings.toJson().toString()).apply()
+        } catch (t: Throwable) {
+            Diag.error(ErrorCodes.PREF_SAVE, "SettingsStore", "Unable to save watermark settings", t)
+        }
+    }
+
     // ----- profiles -----
     fun currentSettingsAsProfile(name: String): Profile = Profile(
         name = name,
@@ -258,7 +308,9 @@ object SettingsStore {
         stickerTemplate = loadStickerTemplate(),
         imageTemplate = loadImageTemplate(),
         slideshow = loadSlideshow(),
-        video = loadVideo()
+        video = loadVideo(),
+        frame = loadFrame(),
+        watermark = loadWatermark()
     )
 
     fun getProfiles(): List<Profile> {
@@ -310,6 +362,8 @@ object SettingsStore {
         saveImageTemplate(profile.imageTemplate)
         saveSlideshow(profile.slideshow)
         saveVideo(profile.video)
+        saveFrame(profile.frame)
+        saveWatermark(profile.watermark)
         Diag.info(ErrorCodes.PREF_LOAD, "SettingsStore", "Applied profile '${profile.name}'")
         return profile
     }
@@ -319,4 +373,90 @@ object SettingsStore {
         writeProfiles(remaining)
         Diag.info(ErrorCodes.PREF_SAVE, "SettingsStore", "Deleted profile '$name'")
     }
+
+    // ----- JSON export / import of all settings and profiles -----
+    fun exportAllJson(): JSONObject = JSONObject().apply {
+        put("app", "SnappyEdit")
+        put("format", 1)
+        put("exportedAt", java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
+            .format(java.util.Date()))
+        val arr = JSONArray()
+        getProfiles().forEach { arr.put(it.toJson()) }
+        put("profiles", arr)
+        put("currentSettings", currentSettingsAsProfile("Last used").toJson())
+    }
+
+    fun importAllJson(raw: String): SettingsImportResult {
+        return try {
+            val root = JSONObject(raw)
+            var importedProfiles = 0
+            val profilesArray = root.optJSONArray("profiles")
+            if (profilesArray != null) {
+                val existing = getProfiles().toMutableList()
+                for (i in 0 until profilesArray.length()) {
+                    val obj = profilesArray.optJSONObject(i) ?: continue
+                    val profile = Profile.fromJson(obj)
+                    if (profile.name.isBlank()) continue
+                    val idx = existing.indexOfFirst { it.name.equals(profile.name, ignoreCase = true) }
+                    if (idx >= 0) existing[idx] = profile else existing.add(profile)
+                    importedProfiles++
+                }
+                writeProfiles(existing)
+            }
+            val currentObj = root.optJSONObject("currentSettings")
+                ?: root.optJSONObject("current")
+                ?: root
+            val hasSettings = currentObj.has("filter") || currentObj.has("geometry") ||
+                currentObj.has("recolor") || currentObj.has("slideshow") ||
+                currentObj.has("video") || currentObj.has("frame") ||
+                currentObj.has("watermark") || currentObj.has("textTemplate")
+            if (hasSettings) {
+                val cur = Profile.fromJson(currentObj)
+                if (currentObj.has("filter")) saveFilter(cur.filter)
+                if (currentObj.has("geometry")) saveGeometry(cur.geometry)
+                if (currentObj.has("recolor")) saveRecolor(cur.recolor)
+                if (currentObj.has("textTemplate")) saveTextTemplate(cur.textTemplate)
+                if (currentObj.has("emojiTemplate")) saveEmojiTemplate(cur.emojiTemplate)
+                if (currentObj.has("stickerTemplate")) saveStickerTemplate(cur.stickerTemplate)
+                if (currentObj.has("imageTemplate")) saveImageTemplate(cur.imageTemplate)
+                if (currentObj.has("slideshow")) saveSlideshow(cur.slideshow)
+                if (currentObj.has("video")) saveVideo(cur.video)
+                if (currentObj.has("frame")) saveFrame(cur.frame)
+                if (currentObj.has("watermark")) saveWatermark(cur.watermark)
+            }
+            if (importedProfiles == 0 && !hasSettings) {
+                return SettingsImportResult(
+                    success = false,
+                    message = "No profiles or settings were found in that JSON file."
+                )
+            }
+            Diag.info(
+                ErrorCodes.PREF_LOAD,
+                "SettingsStore",
+                "Imported settings JSON: $importedProfiles profile(s), hasSettings=$hasSettings"
+            )
+            SettingsImportResult(
+                success = true,
+                message = if (importedProfiles > 0) {
+                    "Imported $importedProfiles profile(s) and restored all settings."
+                } else {
+                    "Restored all settings from the JSON file."
+                },
+                profilesImported = importedProfiles
+            )
+        } catch (t: Throwable) {
+            Diag.error(ErrorCodes.PREF_LOAD, "SettingsStore", "Failed to import settings JSON", t)
+            SettingsImportResult(
+                success = false,
+                message = "Import failed (${ErrorCodes.PREF_LOAD}): ${t.message ?: t.javaClass.simpleName}"
+            )
+        }
+    }
 }
+
+
+data class SettingsImportResult(
+    val success: Boolean,
+    val message: String,
+    val profilesImported: Int = 0
+)
