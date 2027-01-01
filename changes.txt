@@ -187,3 +187,5 @@ Snappy Edit — change log
   circles hidden, hides the tool panel and shows a "Back to editing" button; OverlayCanvas gained
   interactive=false mode that still allows view zoom/pan.
 - Version 1.4.1 / versionCode 10; v1.4.0 backup retained.
+- v1.4.1 build run 53203322928 and release run succeeded; release asset copied to apk/SnappyEdit.apk
+  and Backup/SnappyEdit-v1.4.1.apk (earlier backups untouched).
