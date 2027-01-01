@@ -206,8 +206,7 @@ object ImageEffects {
         var h6 = 0f; var h7 = 0f; var h8 = 1f
         if (hasHue) {
             val hm = FilterMatrix.toAndroidColorMatrix(FilterMatrix.rowMajor(FilterSettings(hue = filter.hue)))
-            val arr = FloatArray(20)
-            hm.getArray(arr)
+            val arr = hm.array
             h0 = arr[0]; h1 = arr[1]; h2 = arr[2]
             h3 = arr[5]; h4 = arr[6]; h5 = arr[7]
             h6 = arr[10]; h7 = arr[11]; h8 = arr[12]
