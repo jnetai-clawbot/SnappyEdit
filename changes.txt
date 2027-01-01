@@ -24,3 +24,13 @@ Snappy Edit — change log
 - GitHub Actions workflow builds debug + signed release APK with shared JNet release keystore, publishes
   release on v* tags, uploads SnappyEdit.apk artifact.
 - Added README (repository URL under title), launcher icon, themes, file provider for sharing, changes.txt.
+
+2027-01-01  v1.0.0 release verification
+- Fixed missing OverlayRenderer import in VideoEditorScreen.kt (first CI compile failure).
+- GitHub Actions run 53159365959 on main: SUCCESS (debug + release build).
+- Tagged v1.0.0 and published GitHub Release (run 53160057278: SUCCESS).
+- Release asset: SnappyEdit.apk (14,331,705 bytes), signed with the shared JNet release keystore
+  (V2 certificate SHA-256 19aff07664812412fed12725694883e278af99bb508a37b0ad3096ae62ebc3ea).
+- Copied release APK to local apk/SnappyEdit.apk and Backup/SnappyEdit-v1.0.0.apk
+  (SHA-256 e5ec4021548fbb6f7214a1b2d33ded83272dd3d66f47ec000e4a22883a84c49e).
+- Release page: https://github.com/jnetai-clawbot/SnappyEdit/releases
