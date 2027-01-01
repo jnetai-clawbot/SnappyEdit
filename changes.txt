@@ -69,3 +69,6 @@ Snappy Edit — change log
   the matrix-based subset (exposure/brightness/contrast/saturation/vibrance/warmth/tint/hue/vignette
   + recolour/overlays/speed) with UI note. Video editor uses shared FilterSliders.
 - Bumped versionCode 3 / versionName 1.1.0; previous working v1.0.1 remains in Backup folder.
+- Fixed compile error in hue matrix (ColorMatrix.array accessor) then v1.1.0 build (run 53165791337) and
+  release (run 53166089314) both succeeded on GitHub Actions.
+- Release asset copied to apk/SnappyEdit.apk and Backup/SnappyEdit-v1.1.0.apk; v1.0.0/v1.0.1 backups untouched.
