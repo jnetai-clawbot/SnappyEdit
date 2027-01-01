@@ -42,3 +42,5 @@ Snappy Edit — change log
 - Fix: open the InputStream explicitly, throw only when openInputStream() returns null, and ignore
   the expected null return from the bounds-only decode pass.
 - Bumped versionCode 2 / versionName 1.0.1 so the update installs over v1.0.0 with the same keystore.
+- v1.0.1 build/release verified on GitHub Actions (run 53162305671 success, release run 53162683443 success).
+- Release asset copied to apk/SnappyEdit.apk and Backup/SnappyEdit-v1.0.1.apk (existing backups untouched).
