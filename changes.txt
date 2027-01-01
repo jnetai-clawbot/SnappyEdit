@@ -144,3 +144,5 @@ Snappy Edit — change log
   showing the time and a Share button; uses diagnostics code SE-IMG-1002 on failure.
 - Version 1.3.2 / versionCode 8. (v1.3.1 GIF adaptive palette build run 53172177319 and release run
   53172542135 both succeeded; apk/SnappyEdit.apk and Backup/SnappyEdit-v1.3.1.apk updated.)
+- v1.3.2 build run 53172840933 and release run succeeded; release asset copied to apk/SnappyEdit.apk
+  and Backup/SnappyEdit-v1.3.2.apk (earlier backups untouched).
