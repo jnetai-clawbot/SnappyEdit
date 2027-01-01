@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.jnet.snappyedit.model.Defaults
 import com.jnet.snappyedit.model.FilterSettings
+import com.jnet.snappyedit.model.GeometrySettings
 import com.jnet.snappyedit.model.OverlayItem
 import com.jnet.snappyedit.model.OverlayKind
 import com.jnet.snappyedit.model.Profile
@@ -24,6 +25,7 @@ import java.util.UUID
 object SettingsStore {
     private const val PREFS_NAME = "snappy_settings"
     private const val KEY_FILTER = "filter"
+    private const val KEY_GEOMETRY = "geometry"
     private const val KEY_RECOLOR = "recolor"
     private const val KEY_TEXT_TPL = "text_template"
     private const val KEY_EMOJI_TPL = "emoji_template"
@@ -35,6 +37,7 @@ object SettingsStore {
     private lateinit var prefs: SharedPreferences
 
     private var filterCache: FilterSettings? = null
+    private var geometryCache: GeometrySettings? = null
     private var recolorCache: RecolorSettings? = null
     private var textCache: OverlayItem? = null
     private var emojiCache: OverlayItem? = null
@@ -76,6 +79,29 @@ object SettingsStore {
             prefs.edit().putString(KEY_FILTER, settings.toJson().toString()).apply()
         } catch (t: Throwable) {
             Diag.error(ErrorCodes.PREF_SAVE, "SettingsStore", "Unable to save filter settings", t)
+        }
+    }
+
+    // ----- geometry (crop / rotate preferences) -----
+    fun loadGeometry(): GeometrySettings {
+        geometryCache?.let { return it }
+        ensureInit()
+        val value = Diag.guard(ErrorCodes.PREF_LOAD, "SettingsStore", GeometrySettings()) {
+            val raw = prefs.getString(KEY_GEOMETRY, null)
+            if (raw.isNullOrBlank()) GeometrySettings()
+            else GeometrySettings.fromJson(JSONObject(raw))
+        }
+        geometryCache = value
+        return value
+    }
+
+    fun saveGeometry(settings: GeometrySettings) {
+        geometryCache = settings
+        ensureInit()
+        try {
+            prefs.edit().putString(KEY_GEOMETRY, settings.toJson().toString()).apply()
+        } catch (t: Throwable) {
+            Diag.error(ErrorCodes.PREF_SAVE, "SettingsStore", "Unable to save geometry settings", t)
         }
     }
 
@@ -210,6 +236,7 @@ object SettingsStore {
     fun currentSettingsAsProfile(name: String): Profile = Profile(
         name = name,
         filter = loadFilter(),
+        geometry = loadGeometry(),
         recolor = loadRecolor(),
         textTemplate = loadTextTemplate(),
         emojiTemplate = loadEmojiTemplate(),
@@ -259,6 +286,7 @@ object SettingsStore {
     fun applyProfile(name: String): Profile? {
         val profile = getProfiles().firstOrNull { it.name == name } ?: return null
         saveFilter(profile.filter)
+        saveGeometry(profile.geometry)
         saveRecolor(profile.recolor)
         saveTextTemplate(profile.textTemplate)
         saveEmojiTemplate(profile.emojiTemplate)

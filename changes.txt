@@ -44,3 +44,28 @@ Snappy Edit — change log
 - Bumped versionCode 2 / versionName 1.0.1 so the update installs over v1.0.0 with the same keystore.
 - v1.0.1 build/release verified on GitHub Actions (run 53162305671 success, release run 53162683443 success).
 - Release asset copied to apk/SnappyEdit.apk and Backup/SnappyEdit-v1.0.1.apk (existing backups untouched).
+
+2027-01-01  v1.1.0  Major photo editing upgrade + overlay move/resize fixes
+- Default badge text changed from JAZZY999 to "Text Here!" (all badge/text templates).
+- Fixed moving/resizing overlays: OverlayCanvas pointerInput captured a stale selectedId (keyed on
+  Unit), so drag/pinch never applied. Selected/drag state now uses rememberUpdatedState; dragging
+  an unselected overlay auto-selects it silently so badges move directly. Added an explicit OK
+  button in the overlay Edit panel to close options and return to free editing; tapping an overlay
+  reopens options, dragging works without reopening. Two-finger pinch to resize/rotate works on the
+  selected overlay.
+- Added preview view zoom/pan: pinch on empty image area zooms the photo in/out, single-finger drag
+  pans when zoomed, double-tap resets; gestures are mapped through the view transform for accurate
+  selection and editing.
+- Added crop & transform tool: rotate left/right, flip horizontal/vertical, straighten -45..45 with
+  automatic edge fill, interactive CropCanvas with draggable corner handles + move + rule-of-thirds
+  grid, aspect ratio presets (Free, 1:1, 4:3, 3:4, 16:9, 9:16, 3:2, 2:3, 5:4, 4:5), reset and
+  Apply/Done. Geometry is applied before filters, recolour and overlays on export.
+- Added advanced photo tuning pipeline (processImage): exposure, brightness, contrast, highlights,
+  shadows, warmth/temperature, tint, saturation, vibrance, hue, sharpness (unsharp), structure
+  (local contrast), blur/soften (box blur), film grain and vignette. Expanded to 16 presets.
+- Extended FilterSettings JSON and Profile persistence with all new tools + GeometrySettings;
+  SettingsStore load/save geometry and profiles capture/apply it.
+- Enabled advanced filters in Photos->GIF (pre-processed frames) and slideshow preview; video keeps
+  the matrix-based subset (exposure/brightness/contrast/saturation/vibrance/warmth/tint/hue/vignette
+  + recolour/overlays/speed) with UI note. Video editor uses shared FilterSliders.
+- Bumped versionCode 3 / versionName 1.1.0; previous working v1.0.1 remains in Backup folder.

@@ -88,7 +88,7 @@ fun OverlayAddPanel(
         }
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "Tap an overlay to select it, drag to move it, pinch with two fingers to resize and rotate it. The example badge matches the reference Telegram circle sticker style.",
+            text = "Tap an overlay to open its options, or just drag it on the preview to move it (pinch with two fingers to resize and rotate). Press OK in the Edit tab to close the options and keep editing the photo — pinch on empty image area to zoom in/out and double-tap to reset zoom.",
             color = TextSecondary,
             fontSize = 11.sp
         )
@@ -141,6 +141,7 @@ fun OverlayEditPanel(
     playheadMs: Long = 0L,
     onUpdate: (OverlayItem) -> Unit,
     onDelete: () -> Unit,
+    onDone: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var picker by remember { mutableStateOf<ColorTarget?>(null) }
@@ -160,10 +161,26 @@ fun OverlayEditPanel(
                     fontWeight = FontWeight.Medium
                 )
             }
+            if (onDone != null) {
+                ActionButton(
+                    text = "OK",
+                    primary = true,
+                    onClick = onDone
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+            }
             ActionButton(
                 text = "Delete",
                 onClick = onDelete,
                 icon = { Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.width(15.dp)) }
+            )
+        }
+        if (onDone != null) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Press OK to close these options. You can then drag the overlay on the preview to move it and pinch to resize/rotate it without reopening this panel.",
+                color = TextSecondary,
+                fontSize = 10.sp
             )
         }
         Spacer(modifier = Modifier.height(10.dp))

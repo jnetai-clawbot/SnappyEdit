@@ -9,11 +9,31 @@ data class FilterSettings(
     val hue: Float = 0f,
     val warmth: Float = 0f,
     val vignette: Float = 0f,
+    val exposure: Float = 0f,
+    val highlights: Float = 0f,
+    val shadows: Float = 0f,
+    val vibrance: Float = 0f,
+    val tint: Float = 0f,
+    val sharpness: Float = 0f,
+    val structure: Float = 0f,
+    val blur: Float = 0f,
+    val grain: Float = 0f,
     val preset: String = PRESET_ORIGINAL
 ) {
     val isIdentity: Boolean
-        get() = brightness == 0f && contrast == 0f && saturation == 0f && hue == 0f &&
-            warmth == 0f && vignette == 0f
+        get() = !hasPixelAdjustments && vignette == 0f
+
+    /** True when any adjustment that requires pixel processing is active (vignette excluded). */
+    val hasPixelAdjustments: Boolean
+        get() = brightness != 0f || contrast != 0f || saturation != 0f || hue != 0f ||
+            warmth != 0f || exposure != 0f || highlights != 0f || shadows != 0f ||
+            vibrance != 0f || tint != 0f || sharpness != 0f || structure != 0f ||
+            blur != 0f || grain != 0f
+
+    /** True for adjustments supported by the real-time video colour matrix. */
+    val hasVideoMatrixAdjustments: Boolean
+        get() = brightness != 0f || contrast != 0f || saturation != 0f || hue != 0f ||
+            warmth != 0f || exposure != 0f || vibrance != 0f || tint != 0f
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("brightness", brightness.toDouble())
@@ -22,38 +42,97 @@ data class FilterSettings(
         put("hue", hue.toDouble())
         put("warmth", warmth.toDouble())
         put("vignette", vignette.toDouble())
+        put("exposure", exposure.toDouble())
+        put("highlights", highlights.toDouble())
+        put("shadows", shadows.toDouble())
+        put("vibrance", vibrance.toDouble())
+        put("tint", tint.toDouble())
+        put("sharpness", sharpness.toDouble())
+        put("structure", structure.toDouble())
+        put("blur", blur.toDouble())
+        put("grain", grain.toDouble())
         put("preset", preset)
     }
 
     companion object {
         const val PRESET_ORIGINAL = "Original"
         const val PRESET_VIVID = "Vivid"
+        const val PRESET_POP = "Pop"
         const val PRESET_BW = "B&W"
+        const val PRESET_NOIR = "Noir"
         const val PRESET_WARM = "Warm"
         const val PRESET_COOL = "Cool"
         const val PRESET_FADED = "Faded"
         const val PRESET_DRAMATIC = "Dramatic"
         const val PRESET_VINTAGE = "Vintage"
+        const val PRESET_SEPIA = "Sepia"
+        const val PRESET_RETRO = "Retro"
+        const val PRESET_GLOW = "Glow"
+        const val PRESET_HDR = "HDR"
+        const val PRESET_FILM = "Film"
+        const val PRESET_MONO = "Mono"
 
         val presetNames = listOf(
-            PRESET_ORIGINAL, PRESET_VIVID, PRESET_BW, PRESET_WARM, PRESET_COOL,
-            PRESET_FADED, PRESET_DRAMATIC, PRESET_VINTAGE
+            PRESET_ORIGINAL, PRESET_VIVID, PRESET_POP, PRESET_BW, PRESET_NOIR, PRESET_WARM,
+            PRESET_COOL, PRESET_FADED, PRESET_DRAMATIC, PRESET_VINTAGE, PRESET_SEPIA, PRESET_RETRO,
+            PRESET_GLOW, PRESET_HDR, PRESET_FILM, PRESET_MONO
         )
 
         fun preset(name: String): FilterSettings = when (name) {
-            PRESET_VIVID -> FilterSettings(saturation = 0.45f, contrast = 0.18f, preset = name)
-            PRESET_BW -> FilterSettings(saturation = -1f, contrast = 0.12f, preset = name)
-            PRESET_WARM -> FilterSettings(warmth = 0.55f, brightness = 0.04f, preset = name)
-            PRESET_COOL -> FilterSettings(warmth = -0.55f, brightness = 0.02f, preset = name)
+            PRESET_VIVID -> FilterSettings(
+                saturation = 0.35f, contrast = 0.18f, vibrance = 0.4f, preset = name
+            )
+            PRESET_POP -> FilterSettings(
+                saturation = 0.25f, contrast = 0.24f, brightness = 0.03f, vibrance = 0.35f,
+                shadows = 0.12f, preset = name
+            )
+            PRESET_BW -> FilterSettings(
+                saturation = -1f, contrast = 0.12f, structure = 0.2f, preset = name
+            )
+            PRESET_NOIR -> FilterSettings(
+                saturation = -1f, contrast = 0.35f, shadows = -0.2f, highlights = 0.1f,
+                grain = 0.25f, vignette = 0.45f, preset = name
+            )
+            PRESET_WARM -> FilterSettings(
+                warmth = 0.55f, tint = 0.05f, brightness = 0.04f, preset = name
+            )
+            PRESET_COOL -> FilterSettings(
+                warmth = -0.55f, tint = -0.05f, brightness = 0.02f, preset = name
+            )
             PRESET_FADED -> FilterSettings(
-                contrast = -0.28f, brightness = 0.08f, saturation = -0.35f, preset = name
+                contrast = -0.28f, brightness = 0.08f, saturation = -0.35f, shadows = 0.35f,
+                highlights = -0.15f, preset = name
             )
             PRESET_DRAMATIC -> FilterSettings(
-                contrast = 0.32f, saturation = 0.2f, vignette = 0.55f, preset = name
+                contrast = 0.32f, saturation = 0.2f, structure = 0.5f, vignette = 0.55f,
+                shadows = -0.15f, preset = name
             )
             PRESET_VINTAGE -> FilterSettings(
-                saturation = -0.35f, warmth = 0.35f, contrast = -0.1f, vignette = 0.4f,
-                preset = name
+                saturation = -0.35f, warmth = 0.35f, contrast = -0.1f, grain = 0.25f,
+                vignette = 0.4f, tint = 0.15f, shadows = 0.2f, preset = name
+            )
+            PRESET_SEPIA -> FilterSettings(
+                saturation = -0.55f, warmth = 0.65f, tint = 0.2f, contrast = 0.08f,
+                vignette = 0.3f, grain = 0.12f, preset = name
+            )
+            PRESET_RETRO -> FilterSettings(
+                saturation = -0.15f, warmth = 0.3f, contrast = 0.15f, grain = 0.35f,
+                highlights = -0.2f, shadows = 0.15f, vignette = 0.35f, preset = name
+            )
+            PRESET_GLOW -> FilterSettings(
+                brightness = 0.1f, exposure = 0.08f, contrast = -0.12f, shadows = 0.35f,
+                saturation = 0.1f, blur = 0.08f, preset = name
+            )
+            PRESET_HDR -> FilterSettings(
+                contrast = 0.15f, structure = 0.5f, shadows = 0.4f, highlights = -0.25f,
+                saturation = 0.12f, vibrance = 0.25f, sharpness = 0.25f, preset = name
+            )
+            PRESET_FILM -> FilterSettings(
+                contrast = 0.12f, grain = 0.4f, saturation = -0.1f, shadows = 0.2f,
+                warmth = 0.15f, vignette = 0.25f, highlights = -0.1f, preset = name
+            )
+            PRESET_MONO -> FilterSettings(
+                saturation = -1f, contrast = 0.2f, grain = 0.15f, structure = 0.15f, preset = name
             )
             else -> FilterSettings(preset = PRESET_ORIGINAL)
         }
@@ -67,6 +146,15 @@ data class FilterSettings(
                 hue = obj.optDouble("hue", 0.0).toFloat().coerceIn(-180f, 180f),
                 warmth = obj.optDouble("warmth", 0.0).toFloat().coerceIn(-1f, 1f),
                 vignette = obj.optDouble("vignette", 0.0).toFloat().coerceIn(0f, 1f),
+                exposure = obj.optDouble("exposure", 0.0).toFloat().coerceIn(-1f, 1f),
+                highlights = obj.optDouble("highlights", 0.0).toFloat().coerceIn(-1f, 1f),
+                shadows = obj.optDouble("shadows", 0.0).toFloat().coerceIn(-1f, 1f),
+                vibrance = obj.optDouble("vibrance", 0.0).toFloat().coerceIn(-1f, 1f),
+                tint = obj.optDouble("tint", 0.0).toFloat().coerceIn(-1f, 1f),
+                sharpness = obj.optDouble("sharpness", 0.0).toFloat().coerceIn(0f, 1f),
+                structure = obj.optDouble("structure", 0.0).toFloat().coerceIn(0f, 1f),
+                blur = obj.optDouble("blur", 0.0).toFloat().coerceIn(0f, 1f),
+                grain = obj.optDouble("grain", 0.0).toFloat().coerceIn(0f, 1f),
                 preset = obj.optString("preset", PRESET_ORIGINAL)
             )
         }
@@ -272,6 +360,89 @@ data class OverlayItem(
     }
 }
 
+object CropRatios {
+    const val FREE = "Free"
+    const val SQUARE = "1:1"
+    const val R4_3 = "4:3"
+    const val R3_4 = "3:4"
+    const val R16_9 = "16:9"
+    const val R9_16 = "9:16"
+    const val R3_2 = "3:2"
+    const val R2_3 = "2:3"
+    const val R5_4 = "5:4"
+    const val R4_5 = "4:5"
+
+    val all = listOf(
+        FREE, SQUARE, R4_3, R3_4, R16_9, R9_16, R3_2, R2_3, R5_4, R4_5
+    )
+
+    fun ratio(name: String): Float? = when (name) {
+        SQUARE -> 1f
+        R4_3 -> 4f / 3f
+        R3_4 -> 3f / 4f
+        R16_9 -> 16f / 9f
+        R9_16 -> 9f / 16f
+        R3_2 -> 3f / 2f
+        R2_3 -> 2f / 3f
+        R5_4 -> 5f / 4f
+        R4_5 -> 4f / 5f
+        else -> null
+    }
+}
+
+data class GeometrySettings(
+    val rotation: Int = 0,
+    val flipH: Boolean = false,
+    val flipV: Boolean = false,
+    val straighten: Float = 0f,
+    val cropLeft: Float = 0f,
+    val cropTop: Float = 0f,
+    val cropRight: Float = 1f,
+    val cropBottom: Float = 1f,
+    val cropRatio: String = CropRatios.FREE
+) {
+    val hasCrop: Boolean
+        get() = cropLeft > 0.001f || cropTop > 0.001f || cropRight < 0.999f ||
+            cropBottom < 0.999f || cropRatio != CropRatios.FREE
+
+    fun resetCrop(keepRatio: Boolean = false): GeometrySettings = copy(
+        cropLeft = 0f,
+        cropTop = 0f,
+        cropRight = 1f,
+        cropBottom = 1f,
+        cropRatio = if (keepRatio) cropRatio else CropRatios.FREE
+    )
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("rotation", rotation)
+        put("flipH", flipH)
+        put("flipV", flipV)
+        put("straighten", straighten.toDouble())
+        put("cropLeft", cropLeft.toDouble())
+        put("cropTop", cropTop.toDouble())
+        put("cropRight", cropRight.toDouble())
+        put("cropBottom", cropBottom.toDouble())
+        put("cropRatio", cropRatio)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): GeometrySettings {
+            if (obj == null) return GeometrySettings()
+            return GeometrySettings(
+                rotation = ((obj.optInt("rotation", 0) % 4) + 4) % 4,
+                flipH = obj.optBoolean("flipH", false),
+                flipV = obj.optBoolean("flipV", false),
+                straighten = obj.optDouble("straighten", 0.0).toFloat().coerceIn(-45f, 45f),
+                cropLeft = obj.optDouble("cropLeft", 0.0).toFloat().coerceIn(0f, 0.98f),
+                cropTop = obj.optDouble("cropTop", 0.0).toFloat().coerceIn(0f, 0.98f),
+                cropRight = obj.optDouble("cropRight", 1.0).toFloat().coerceIn(0.02f, 1f),
+                cropBottom = obj.optDouble("cropBottom", 1.0).toFloat().coerceIn(0.02f, 1f),
+                cropRatio = obj.optString("cropRatio", CropRatios.FREE)
+            )
+        }
+    }
+}
+
 data class SlideshowSettings(
     val slideDurationMs: Long = 2000L,
     val transition: String = Transition.FADE,
@@ -355,6 +526,7 @@ data class VideoSettings(
 data class Profile(
     val name: String,
     val filter: FilterSettings = FilterSettings(),
+    val geometry: GeometrySettings = GeometrySettings(),
     val recolor: RecolorSettings = RecolorSettings(),
     val textTemplate: OverlayItem = Defaults.textTemplate(),
     val emojiTemplate: OverlayItem = Defaults.emojiTemplate(),
@@ -365,6 +537,7 @@ data class Profile(
     fun toJson(): JSONObject = JSONObject().apply {
         put("name", name)
         put("filter", filter.toJson())
+        put("geometry", geometry.toJson())
         put("recolor", recolor.toJson())
         put("textTemplate", textTemplate.toJson())
         put("emojiTemplate", emojiTemplate.toJson())
@@ -377,6 +550,7 @@ data class Profile(
         fun fromJson(obj: JSONObject): Profile = Profile(
             name = obj.optString("name", "Profile"),
             filter = FilterSettings.fromJson(obj.optJSONObject("filter")),
+            geometry = GeometrySettings.fromJson(obj.optJSONObject("geometry")),
             recolor = RecolorSettings.fromJson(obj.optJSONObject("recolor")),
             textTemplate = OverlayItem.fromJson(obj.optJSONObject("textTemplate"))
                 ?: Defaults.textTemplate(),
@@ -394,7 +568,7 @@ object Defaults {
     fun textTemplate(): OverlayItem = OverlayItem(
         id = "template-text",
         kind = OverlayKind.TEXT,
-        text = "TELEGRAM\nJAZZI999",
+        text = "Text Here!",
         style = TextStyles.BADGE,
         font = Fonts.CONDENSED,
         uppercase = true,

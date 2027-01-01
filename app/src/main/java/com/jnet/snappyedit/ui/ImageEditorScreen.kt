@@ -5,9 +5,12 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,12 +41,16 @@ import com.jnet.snappyedit.core.Diag
 import com.jnet.snappyedit.core.ErrorCodes
 import com.jnet.snappyedit.core.SettingsStore
 import com.jnet.snappyedit.media.MediaUtils
+import com.jnet.snappyedit.model.CropRatios
 import com.jnet.snappyedit.model.FilterSettings
+import com.jnet.snappyedit.model.GeometrySettings
 import com.jnet.snappyedit.model.OverlayItem
 import com.jnet.snappyedit.model.OverlayKind
 import com.jnet.snappyedit.model.RecolorSettings
+import com.jnet.snappyedit.render.Geometry
 import com.jnet.snappyedit.render.ImageEffects
 import com.jnet.snappyedit.render.OverlayRenderer
+import com.jnet.snappyedit.ui.theme.AccentPink
 import com.jnet.snappyedit.ui.theme.AppBackground
 import com.jnet.snappyedit.ui.theme.AppSurface
 import com.jnet.snappyedit.ui.theme.TextPrimary
@@ -54,6 +61,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import kotlin.math.abs
 
 @Composable
 fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
@@ -61,10 +69,15 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
 
     var baseBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var recoloredPreview by remember { mutableStateOf<Bitmap?>(null) }
+    var orientedPreview by remember { mutableStateOf<Bitmap?>(null) }
+    var processedPreview by remember { mutableStateOf<Bitmap?>(null) }
     var loading by remember { mutableStateOf(true) }
     var filter by remember { mutableStateOf(SettingsStore.loadFilter()) }
     var recolor by remember { mutableStateOf(SettingsStore.loadRecolor()) }
+    var geometry by remember {
+        val savedGeometry = SettingsStore.loadGeometry()
+        mutableStateOf(GeometrySettings(cropRatio = savedGeometry.cropRatio))
+    }
     val overlays = remember { mutableStateListOf<OverlayItem>() }
     var selectedId by remember { mutableStateOf<String?>(null) }
     var tab by remember { mutableStateOf(TAB_ADD) }
@@ -77,11 +90,12 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
 
     LaunchedEffect(filter) { SettingsStore.saveFilter(filter) }
     LaunchedEffect(recolor) { SettingsStore.saveRecolor(recolor) }
+    LaunchedEffect(geometry) { SettingsStore.saveGeometry(geometry) }
 
     LaunchedEffect(uri) {
         loading = true
         try {
-            val bmp = withContext(Dispatchers.IO) { MediaUtils.loadBitmap(context, uri, 2048) }
+            val bmp = withContext(Dispatchers.IO) { MediaUtils.loadBitmap(context, uri, 2400) }
             baseBitmap = bmp
             Diag.info(
                 ErrorCodes.IMG_LOAD,
@@ -99,25 +113,63 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
         }
     }
 
-    LaunchedEffect(baseBitmap, filter, recolor) {
-        val src = baseBitmap
-        if (src == null || !recolor.isActive) {
-            recoloredPreview = null
-            return@LaunchedEffect
-        }
-        delay(120)
-        val preview = withContext(Dispatchers.Default) {
+    // Step 1: rotation / flip / straighten preview (geometry without crop) for crop editing + base.
+    LaunchedEffect(
+        baseBitmap,
+        geometry.rotation,
+        geometry.flipH,
+        geometry.flipV,
+        geometry.straighten
+    ) {
+        val src = baseBitmap ?: return@LaunchedEffect
+        delay(60)
+        val result = withContext(Dispatchers.Default) {
             try {
-                val filtered = ImageEffects.applyFilter(src, filter)
-                val recolored = ImageEffects.applyRecolor(filtered, recolor)
-                if (recolored !== filtered) filtered.recycle()
-                ImageEffects.scaleToMax(recolored, 1200)
+                val geomOnly = geometry.copy(
+                    cropLeft = 0f, cropTop = 0f, cropRight = 1f, cropBottom = 1f
+                )
+                val full = Geometry.applyOrientation(src, geomOnly)
+                val preview = ImageEffects.scaleCopy(full, 1400)
+                if (full !== preview && full !== src) full.recycle()
+                preview
             } catch (t: Throwable) {
-                Diag.error(ErrorCodes.IMG_FILTER, "ImageEditor", "Recolour preview failed", t)
+                Diag.error(ErrorCodes.IMG_FILTER, "ImageEditor", "Orientation preview failed", t)
                 null
             }
         }
-        if (isActive && preview != null) recoloredPreview = preview
+        if (isActive && result != null) orientedPreview = result
+    }
+
+    // Step 2: crop + full filter pipeline + recolour preview.
+    LaunchedEffect(
+        orientedPreview,
+        geometry.cropLeft,
+        geometry.cropTop,
+        geometry.cropRight,
+        geometry.cropBottom,
+        filter,
+        recolor
+    ) {
+        val ori = orientedPreview ?: return@LaunchedEffect
+        delay(90)
+        val result = withContext(Dispatchers.Default) {
+            try {
+                val cropped = Geometry.applyCrop(ori, geometry)
+                val proc = ImageEffects.processImage(cropped, filter)
+                val rec = ImageEffects.applyRecolor(proc, recolor)
+                val scaled = ImageEffects.scaleCopy(rec, 1200)
+                if (rec !== scaled && rec !== ori) rec.recycle()
+                if (proc !== rec && proc !== ori && proc !== scaled) proc.recycle()
+                if (cropped !== ori && cropped !== proc && cropped !== rec && cropped !== scaled) {
+                    cropped.recycle()
+                }
+                scaled
+            } catch (t: Throwable) {
+                Diag.error(ErrorCodes.IMG_FILTER, "ImageEditor", "Photo preview processing failed", t)
+                null
+            }
+        }
+        if (isActive && result != null) processedPreview = result
     }
 
     fun persistTemplate(item: OverlayItem) {
@@ -192,19 +244,40 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
         scope.launch {
             try {
                 val outcome = withContext(Dispatchers.IO) {
-                    val filtered = ImageEffects.applyFilter(src, filter)
-                    val recolored = ImageEffects.applyRecolor(filtered, recolor)
-                    if (recolored !== filtered) filtered.recycle()
-                    val composed = OverlayRenderer.renderToBitmap(recolored, filter, overlays.toList(), null)
-                    recolored.recycle()
-                    val bytes = ByteArrayOutputStream()
-                    composed.compress(Bitmap.CompressFormat.JPEG, 95, bytes)
-                    composed.recycle()
-                    val name = MediaUtils.timestampName("SnappyEdit", "jpg")
-                    val saved = MediaUtils.saveBytesToDownloads(
-                        context, name, "image/jpeg", bytes.toByteArray()
-                    )
-                    name to saved
+                    var cur: Bitmap = src
+                    try {
+                        val oriented = Geometry.applyOrientation(src, geometry)
+                        if (oriented !== cur) cur = oriented
+                        val cropped = Geometry.applyCrop(cur, geometry)
+                        if (cropped !== cur) {
+                            if (cur !== src) cur.recycle()
+                            cur = cropped
+                        }
+                        val processed = ImageEffects.processImage(cur, filter)
+                        if (processed !== cur) {
+                            if (cur !== src) cur.recycle()
+                            cur = processed
+                        }
+                        val recolored = ImageEffects.applyRecolor(cur, recolor)
+                        if (recolored !== cur) {
+                            if (cur !== src) cur.recycle()
+                            cur = recolored
+                        }
+                        val composed = OverlayRenderer.renderToBitmap(
+                            cur, filter, overlays.toList(), null
+                        )
+                        if (cur !== src) cur.recycle()
+                        val bytes = ByteArrayOutputStream()
+                        composed.compress(Bitmap.CompressFormat.JPEG, 95, bytes)
+                        composed.recycle()
+                        val name = MediaUtils.timestampName("SnappyEdit", "jpg")
+                        val saved = MediaUtils.saveBytesToDownloads(
+                            context, name, "image/jpeg", bytes.toByteArray()
+                        )
+                        name to saved
+                    } finally {
+                        if (cur !== src && !cur.isRecycled) cur.recycle()
+                    }
                 }
                 val (name, saved) = outcome
                 if (saved == null) {
@@ -223,6 +296,19 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
         }
     }
 
+    val orientedDims: Pair<Int, Int>? = orientedPreview?.let { it.width to it.height }
+        ?: baseBitmap?.let { Geometry.orientedSize(it.width, it.height, geometry.rotation) }
+    val orientedAspect = orientedDims?.let {
+        it.first.toFloat() / it.second.toFloat().coerceAtLeast(1f)
+    } ?: 1f
+    val displayAspect = orientedDims?.let {
+        val cw = (geometry.cropRight - geometry.cropLeft).coerceAtLeast(0.01f)
+        val ch = (geometry.cropBottom - geometry.cropTop).coerceAtLeast(0.01f)
+        ((it.first * cw) / (it.second * ch).coerceAtLeast(0.01f)).coerceAtLeast(0.05f)
+    } ?: 1f
+    val viewResetKey = "${geometry.rotation}-${geometry.flipH}-${geometry.flipV}-" +
+        "${geometry.cropLeft}-${geometry.cropTop}-${geometry.cropRight}-${geometry.cropBottom}"
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -230,7 +316,8 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
     ) {
         SnappyTopBar(
             title = "Edit Photo",
-            subtitle = "${overlays.size} overlay(s) • ${filter.preset}",
+            subtitle = "${overlays.size} overlay(s) • ${filter.preset} • " +
+                "${orientedDims?.first ?: 0}×${orientedDims?.second ?: 0}",
             onBack = onBack
         ) {
             ActionButton(
@@ -251,44 +338,53 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
             val bmp = baseBitmap
             if (loading) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator(color = com.jnet.snappyedit.ui.theme.AccentPink)
+                    CircularProgressIndicator(color = AccentPink)
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(text = "Loading photo…", color = TextSecondary, fontSize = 12.sp)
                 }
             } else if (bmp != null) {
-                val aspect = bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f)
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val boxAspect = maxWidth.value / maxHeight.value.coerceAtLeast(0.01f)
-                    val displayFilter = if (recolor.isActive) FilterSettings(vignette = filter.vignette) else filter
-                    val displayBitmap = if (recolor.isActive) recoloredPreview ?: bmp else bmp
-                    OverlayCanvas(
-                        bitmap = displayBitmap,
-                        items = overlays,
-                        selectedId = selectedId,
-                        filter = displayFilter,
-                        timeMs = null,
-                        aspectRatio = aspect,
-                        modifier = if (aspect >= boxAspect) Modifier.fillMaxWidth() else Modifier.fillMaxHeight(),
-                        onSelect = { id ->
-                            selectedId = id
-                            if (id != null) tab = TAB_EDIT
-                        },
-                        onUpdate = { updateOverlay(it) }
-                    )
+                    if (tab == TAB_CROP) {
+                        val cropBitmap = orientedPreview ?: bmp
+                        CropCanvas(
+                            bitmap = cropBitmap,
+                            crop = Geometry.rectOf(geometry),
+                            ratioName = geometry.cropRatio,
+                            modifier = if (orientedAspect >= boxAspect) Modifier.fillMaxWidth()
+                            else Modifier.fillMaxHeight(),
+                            onChange = { rect -> geometry = Geometry.withRect(geometry, rect) }
+                        )
+                    } else {
+                        val displayBitmap = processedPreview ?: orientedPreview ?: bmp
+                        OverlayCanvas(
+                            bitmap = displayBitmap,
+                            items = overlays,
+                            selectedId = selectedId,
+                            filter = FilterSettings(vignette = filter.vignette),
+                            timeMs = null,
+                            aspectRatio = displayAspect,
+                            resetViewKey = viewResetKey,
+                            modifier = if (displayAspect >= boxAspect) Modifier.fillMaxWidth()
+                            else Modifier.fillMaxHeight(),
+                            onSelect = { id ->
+                                selectedId = id
+                                if (id != null) tab = TAB_EDIT
+                            },
+                            onAutoSelect = { item -> selectedId = item.id },
+                            onUpdate = { updateOverlay(it) }
+                        )
+                    }
                 }
             } else {
-                Text(
-                    text = "No photo loaded",
-                    color = TextSecondary,
-                    fontSize = 13.sp
-                )
+                Text(text = "No photo loaded", color = TextSecondary, fontSize = 13.sp)
             }
         }
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(340.dp)
+                .height(355.dp)
                 .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
                 .background(AppSurface)
                 .navigationBarsPadding()
@@ -298,11 +394,15 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                 items = listOf(
                     TAB_ADD to "Add",
                     TAB_EDIT to "Edit",
+                    TAB_CROP to "Crop",
                     TAB_FILTERS to "Filters",
                     TAB_RECOLOUR to "Recolour"
                 ),
                 selected = tab,
-                onSelect = { tab = it }
+                onSelect = { newTab ->
+                    if (newTab == TAB_CROP) selectedId = null
+                    tab = newTab
+                }
             )
             Spacer(modifier = Modifier.height(10.dp))
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
@@ -315,7 +415,7 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                         val selected = overlays.firstOrNull { it.id == selectedId }
                         if (selected == null) {
                             Text(
-                                text = "No overlay selected. Tap an overlay on the photo, or add one from the Add tab. Overlays are rendered live and can be dragged, pinched to resize/rotate, restyled and recoloured.",
+                                text = "No overlay selected. Tap an overlay on the photo to open its options, or just drag it to move it (pinch to resize/rotate). Pinch with two fingers on empty image area to zoom in/out; double-tap to reset zoom.",
                                 color = TextSecondary,
                                 fontSize = 12.sp,
                                 modifier = Modifier.verticalScroll(rememberScrollState())
@@ -330,67 +430,118 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                                     overlays.removeAll { it.id == selected.id }
                                     selectedId = null
                                     tab = TAB_ADD
+                                },
+                                onDone = {
+                                    selectedId = null
+                                    tab = TAB_ADD
                                 }
                             )
                         }
                     }
-                    TAB_FILTERS -> {
+                    TAB_CROP -> {
                         Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-                            SectionLabel("Filter presets")
+                            SectionLabel("Rotate, flip & straighten")
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                ActionButton(
+                                    text = "Rotate left",
+                                    onClick = {
+                                        geometry = geometry.copy(
+                                            rotation = (geometry.rotation + 3) % 4
+                                        )
+                                    }
+                                )
+                                ActionButton(
+                                    text = "Rotate right",
+                                    onClick = {
+                                        geometry = geometry.copy(
+                                            rotation = (geometry.rotation + 1) % 4
+                                        )
+                                    }
+                                )
+                                ChipButton(
+                                    text = "Flip H",
+                                    selected = geometry.flipH,
+                                    onClick = { geometry = geometry.copy(flipH = !geometry.flipH) }
+                                )
+                                ChipButton(
+                                    text = "Flip V",
+                                    selected = geometry.flipV,
+                                    onClick = { geometry = geometry.copy(flipV = !geometry.flipV) }
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            LabeledSlider(
+                                label = "Straighten / rotate fine",
+                                value = geometry.straighten,
+                                valueRange = -45f..45f,
+                                onValueChange = {
+                                    geometry = geometry.copy(straighten = it)
+                                },
+                                valueText = String.format("%.1f°", geometry.straighten)
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            SectionLabel("Crop aspect ratio")
                             Spacer(modifier = Modifier.height(6.dp))
                             ChipRow(
-                                items = FilterSettings.presetNames.map { it to it },
-                                selected = filter.preset,
+                                items = CropRatios.all.map { it to it },
+                                selected = geometry.cropRatio,
                                 onSelect = { name ->
-                                    filter = FilterSettings.preset(name)
-                                    SettingsStore.saveFilter(filter)
+                                    if (name == CropRatios.FREE) {
+                                        geometry = geometry.copy(cropRatio = CropRatios.FREE)
+                                    } else {
+                                        val dims = orientedDims ?: (1 to 1)
+                                        val rect = Geometry.cropRectForRatio(
+                                            name, dims.first, dims.second
+                                        )
+                                        geometry = Geometry.withRect(
+                                            geometry.copy(cropRatio = name), rect
+                                        )
+                                    }
                                 }
                             )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Drag the white corners on the preview to crop, or drag inside the crop box to reposition it. The overlay position/zoom on the photo is non-destructive: rotation, flips, straighten and crop are applied before filters, recolour and overlays on export.",
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
                             Spacer(modifier = Modifier.height(8.dp))
-                            LabeledSlider(
-                                label = "Brightness",
-                                value = filter.brightness,
-                                valueRange = -1f..1f,
-                                onValueChange = { filter = filter.copy(brightness = it, preset = "Custom") }
-                            )
-                            LabeledSlider(
-                                label = "Contrast",
-                                value = filter.contrast,
-                                valueRange = -1f..1f,
-                                onValueChange = { filter = filter.copy(contrast = it, preset = "Custom") }
-                            )
-                            LabeledSlider(
-                                label = "Saturation",
-                                value = filter.saturation,
-                                valueRange = -1f..1f,
-                                onValueChange = { filter = filter.copy(saturation = it, preset = "Custom") }
-                            )
-                            LabeledSlider(
-                                label = "Hue shift",
-                                value = filter.hue,
-                                valueRange = -180f..180f,
-                                onValueChange = { filter = filter.copy(hue = it, preset = "Custom") },
-                                valueText = "${filter.hue.toInt()}°"
-                            )
-                            LabeledSlider(
-                                label = "Warmth",
-                                value = filter.warmth,
-                                valueRange = -1f..1f,
-                                onValueChange = { filter = filter.copy(warmth = it, preset = "Custom") }
-                            )
-                            LabeledSlider(
-                                label = "Vignette",
-                                value = filter.vignette,
-                                valueRange = 0f..1f,
-                                onValueChange = { filter = filter.copy(vignette = it, preset = "Custom") },
-                                valueText = "${(filter.vignette * 100).toInt()}%"
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            ActionButton(
-                                text = "Reset filters",
-                                onClick = { filter = FilterSettings() }
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                ActionButton(
+                                    text = "Reset rotation & crop",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        geometry = GeometrySettings(cropRatio = geometry.cropRatio)
+                                    }
+                                )
+                                ActionButton(
+                                    text = "Apply / Done",
+                                    primary = true,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { tab = TAB_ADD }
+                                )
+                            }
                             Spacer(modifier = Modifier.height(20.dp))
+                        }
+                    }
+                    TAB_FILTERS -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            FilterSliders(
+                                filter = filter,
+                                onChange = { filter = it },
+                                extended = true
+                            )
                         }
                     }
                     else -> {
@@ -478,7 +629,7 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
     if (busy) {
         BusyDialog(
             title = "Exporting photo",
-            message = "Applying filters, recolour and overlays, then saving to Downloads/SnappyEdit…",
+            message = "Applying crop/rotation, filters, recolour and overlays at full resolution, then saving to Downloads/SnappyEdit…",
             progress = null
         )
     }
@@ -500,5 +651,6 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
 
 private const val TAB_ADD = "add"
 private const val TAB_EDIT = "edit"
+private const val TAB_CROP = "crop"
 private const val TAB_FILTERS = "filters"
 private const val TAB_RECOLOUR = "recolour"

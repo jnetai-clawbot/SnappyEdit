@@ -84,6 +84,10 @@ fun ProfilesScreen(onBack: () -> Unit) {
                         "${current.filter.preset} — brightness ${current.filter.brightness.toInt()}, contrast ${current.filter.contrast.toInt()}, saturation ${current.filter.saturation.toInt()}, hue ${current.filter.hue.toInt()}°, warmth ${current.filter.warmth.toInt()}, vignette ${(current.filter.vignette * 100).toInt()}%"
                     )
                     SettingLine(
+                        "Crop / geometry preference",
+                        "Crop ratio ${current.geometry.cropRatio}, rotation ${current.geometry.rotation * 90}°, flip H ${current.geometry.flipH}, flip V ${current.geometry.flipV}, straighten ${current.geometry.straighten}°"
+                    )
+                    SettingLine(
                         "Recolour",
                         if (current.recolor.enabled) "On — replace ${ColorUtils.hex(current.recolor.targetColor)} with ${ColorUtils.hex(current.recolor.replaceColor)}, tolerance ${(current.recolor.tolerance * 100).toInt()}%, strength ${(current.recolor.strength * 100).toInt()}%" else "Off"
                     )

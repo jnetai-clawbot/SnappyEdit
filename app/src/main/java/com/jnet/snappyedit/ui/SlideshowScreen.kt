@@ -114,19 +114,26 @@ fun SlideshowScreen(uris: List<Uri>, onBack: () -> Unit) {
 
     LaunchedEffect(posterBitmap, filter, recolor) {
         val src = posterBitmap
-        if (src == null || !recolor.isActive) {
+        if (src == null) {
             recoloredPoster = null
             return@LaunchedEffect
         }
-        delay(120)
+        delay(110)
         val preview = withContext(Dispatchers.Default) {
             try {
-                val filtered = ImageEffects.applyFilter(src, filter)
-                val recolored = ImageEffects.applyRecolor(filtered, recolor)
-                if (recolored !== filtered) filtered.recycle()
-                ImageEffects.scaleToMax(recolored, 900)
+                var cur: Bitmap = src
+                val proc = ImageEffects.processImage(cur, filter)
+                if (proc !== cur) cur = proc
+                val rec = ImageEffects.applyRecolor(cur, recolor)
+                if (rec !== cur) {
+                    if (cur !== src) cur.recycle()
+                    cur = rec
+                }
+                val scaled = ImageEffects.scaleCopy(cur, 900)
+                if (scaled !== cur && cur !== src) cur.recycle()
+                scaled
             } catch (t: Throwable) {
-                Diag.error(ErrorCodes.IMG_FILTER, "Slideshow", "Poster recolour preview failed", t)
+                Diag.error(ErrorCodes.IMG_FILTER, "Slideshow", "Poster filter preview failed", t)
                 null
             }
         }
@@ -198,24 +205,28 @@ fun SlideshowScreen(uris: List<Uri>, onBack: () -> Unit) {
                     val loaded = SlideshowExporter.loadImages(context, uris, settings.maxSize)
                         .getOrThrow()
                     val processed = ArrayList<Bitmap>(loaded.size)
-                    val effectiveFilter: FilterSettings
-                    if (recolor.isActive) {
-                        for (bmp in loaded) {
-                            try {
-                                val f = ImageEffects.applyFilter(bmp, filter)
-                                val r = ImageEffects.applyRecolor(f, recolor)
-                                if (r !== f) f.recycle()
-                                processed.add(r)
-                                if (r !== bmp) bmp.recycle()
-                            } catch (t: Throwable) {
-                                Diag.warn(ErrorCodes.GIF_LOAD, "Slideshow", "Recolour prep failed for one image", t)
-                                processed.add(bmp)
+                    val effectiveFilter = FilterSettings(vignette = filter.vignette)
+                    for (bmp in loaded) {
+                        try {
+                            var cur: Bitmap = bmp
+                            val proc = ImageEffects.processImage(cur, filter)
+                            if (proc !== cur) cur = proc
+                            val rec = ImageEffects.applyRecolor(cur, recolor)
+                            if (rec !== cur) {
+                                if (cur !== bmp) cur.recycle()
+                                cur = rec
                             }
+                            if (cur !== bmp) bmp.recycle()
+                            processed.add(cur)
+                        } catch (t: Throwable) {
+                            Diag.warn(
+                                ErrorCodes.GIF_LOAD,
+                                "Slideshow",
+                                "Filter prep failed for one image; using original",
+                                t
+                            )
+                            processed.add(bmp)
                         }
-                        effectiveFilter = FilterSettings(vignette = filter.vignette)
-                    } else {
-                        processed.addAll(loaded)
-                        effectiveFilter = filter
                     }
                     val name = MediaUtils.timestampName("SnappyEdit", "gif")
                     val file = try {
@@ -324,8 +335,8 @@ fun SlideshowScreen(uris: List<Uri>, onBack: () -> Unit) {
                 val aspect = bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f)
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val boxAspect = maxWidth.value / maxHeight.value.coerceAtLeast(0.01f)
-                    val displayFilter = if (recolor.isActive) FilterSettings(vignette = filter.vignette) else filter
-                    val displayBitmap = if (recolor.isActive) recoloredPoster ?: bmp else bmp
+                    val displayFilter = FilterSettings(vignette = filter.vignette)
+                    val displayBitmap = recoloredPoster ?: bmp
                     OverlayCanvas(
                         bitmap = displayBitmap,
                         items = overlays,
@@ -334,10 +345,12 @@ fun SlideshowScreen(uris: List<Uri>, onBack: () -> Unit) {
                         timeMs = null,
                         aspectRatio = aspect,
                         modifier = if (aspect >= boxAspect) Modifier.fillMaxWidth() else Modifier.fillMaxHeight(),
+                        resetViewKey = "slideshow-poster",
                         onSelect = { id ->
                             selectedId = id
                             if (id != null) tab = SS_TAB_EDIT
                         },
+                        onAutoSelect = { item -> selectedId = item.id },
                         onUpdate = { updateOverlay(it) }
                     )
                 }
@@ -389,6 +402,10 @@ fun SlideshowScreen(uris: List<Uri>, onBack: () -> Unit) {
                                 onUpdate = { updateOverlay(it) },
                                 onDelete = {
                                     overlays.removeAll { it.id == selected.id }
+                                    selectedId = null
+                                    tab = SS_TAB_OVERLAYS
+                                },
+                                onDone = {
                                     selectedId = null
                                     tab = SS_TAB_OVERLAYS
                                 }
@@ -456,50 +473,10 @@ fun SlideshowScreen(uris: List<Uri>, onBack: () -> Unit) {
                             )
                             Spacer(modifier = Modifier.height(12.dp))
 
-                            SectionLabel("Filters")
-                            Spacer(modifier = Modifier.height(6.dp))
-                            ChipRow(
-                                items = FilterSettings.presetNames.map { it to it },
-                                selected = filter.preset,
-                                onSelect = { filter = FilterSettings.preset(it) }
-                            )
-                            LabeledSlider(
-                                label = "Brightness",
-                                value = filter.brightness,
-                                valueRange = -1f..1f,
-                                onValueChange = { filter = filter.copy(brightness = it, preset = "Custom") }
-                            )
-                            LabeledSlider(
-                                label = "Contrast",
-                                value = filter.contrast,
-                                valueRange = -1f..1f,
-                                onValueChange = { filter = filter.copy(contrast = it, preset = "Custom") }
-                            )
-                            LabeledSlider(
-                                label = "Saturation",
-                                value = filter.saturation,
-                                valueRange = -1f..1f,
-                                onValueChange = { filter = filter.copy(saturation = it, preset = "Custom") }
-                            )
-                            LabeledSlider(
-                                label = "Hue shift",
-                                value = filter.hue,
-                                valueRange = -180f..180f,
-                                onValueChange = { filter = filter.copy(hue = it, preset = "Custom") },
-                                valueText = "${filter.hue.toInt()}°"
-                            )
-                            LabeledSlider(
-                                label = "Warmth",
-                                value = filter.warmth,
-                                valueRange = -1f..1f,
-                                onValueChange = { filter = filter.copy(warmth = it, preset = "Custom") }
-                            )
-                            LabeledSlider(
-                                label = "Vignette",
-                                value = filter.vignette,
-                                valueRange = 0f..1f,
-                                onValueChange = { filter = filter.copy(vignette = it, preset = "Custom") },
-                                valueText = "${(filter.vignette * 100).toInt()}%"
+                            FilterSliders(
+                                filter = filter,
+                                onChange = { filter = it },
+                                extended = true
                             )
                             Spacer(modifier = Modifier.height(12.dp))
 
@@ -558,7 +535,7 @@ fun SlideshowScreen(uris: List<Uri>, onBack: () -> Unit) {
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = "GIF files use all transition types (fade, crossfade, slide, zoom, wipe) with overlays and filters applied. MP4 uses fade transitions rendered by the Media3 encoder and keeps full video quality/audio-less output.",
+                                text = "GIF files use all transition types (fade, crossfade, slide, zoom, wipe) with the full photo filter set, recolour and overlays applied. MP4 uses fade transitions rendered by the Media3 encoder; it applies the video colour matrix (exposure, brightness, contrast, saturation, vibrance, warmth, tint, hue), vignette, recolour and overlays. Photos are exported without audio.",
                                 color = TextSecondary,
                                 fontSize = 11.sp
                             )

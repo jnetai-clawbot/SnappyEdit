@@ -426,7 +426,9 @@ fun VideoEditorScreen(uri: Uri, onBack: () -> Unit) {
                             timeMs = currentMs,
                             modifier = Modifier.fillMaxSize(),
                             aspectRatio = aspect,
+                            resetViewKey = "video-preview",
                             onSelect = { id -> selectOverlay(id) },
+                            onAutoSelect = { item -> selectedId = item.id },
                             onUpdate = { updateOverlay(it) }
                         )
                     }
@@ -531,6 +533,10 @@ fun VideoEditorScreen(uri: Uri, onBack: () -> Unit) {
                                     overlays.removeAll { it.id == selected.id }
                                     selectedId = null
                                     tab = VID_TAB_ADD
+                                },
+                                onDone = {
+                                    selectedId = null
+                                    tab = VID_TAB_ADD
                                 }
                             )
                         }
@@ -622,50 +628,10 @@ fun VideoEditorScreen(uri: Uri, onBack: () -> Unit) {
                     }
                     VID_TAB_FILTERS -> {
                         Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-                            SectionLabel("Filters")
-                            Spacer(modifier = Modifier.height(6.dp))
-                            ChipRow(
-                                items = FilterSettings.presetNames.map { it to it },
-                                selected = filter.preset,
-                                onSelect = { filter = FilterSettings.preset(it) }
-                            )
-                            LabeledSlider(
-                                label = "Brightness",
-                                value = filter.brightness,
-                                valueRange = -1f..1f,
-                                onValueChange = { filter = filter.copy(brightness = it, preset = "Custom") }
-                            )
-                            LabeledSlider(
-                                label = "Contrast",
-                                value = filter.contrast,
-                                valueRange = -1f..1f,
-                                onValueChange = { filter = filter.copy(contrast = it, preset = "Custom") }
-                            )
-                            LabeledSlider(
-                                label = "Saturation",
-                                value = filter.saturation,
-                                valueRange = -1f..1f,
-                                onValueChange = { filter = filter.copy(saturation = it, preset = "Custom") }
-                            )
-                            LabeledSlider(
-                                label = "Hue shift",
-                                value = filter.hue,
-                                valueRange = -180f..180f,
-                                onValueChange = { filter = filter.copy(hue = it, preset = "Custom") },
-                                valueText = "${filter.hue.toInt()}°"
-                            )
-                            LabeledSlider(
-                                label = "Warmth",
-                                value = filter.warmth,
-                                valueRange = -1f..1f,
-                                onValueChange = { filter = filter.copy(warmth = it, preset = "Custom") }
-                            )
-                            LabeledSlider(
-                                label = "Vignette",
-                                value = filter.vignette,
-                                valueRange = 0f..1f,
-                                onValueChange = { filter = filter.copy(vignette = it, preset = "Custom") },
-                                valueText = "${(filter.vignette * 100).toInt()}%"
+                            FilterSliders(
+                                filter = filter,
+                                onChange = { filter = it },
+                                extended = false
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                             SectionLabel("Selective recolour (video shader)")
