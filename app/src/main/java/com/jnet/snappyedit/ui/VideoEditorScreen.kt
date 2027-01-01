@@ -225,6 +225,7 @@ fun VideoEditorScreen(uri: Uri, onBack: () -> Unit) {
             OverlayKind.TEXT -> SettingsStore.saveTextTemplate(template)
             OverlayKind.EMOJI -> SettingsStore.saveEmojiTemplate(template)
             OverlayKind.STICKER -> SettingsStore.saveStickerTemplate(template)
+            OverlayKind.IMAGE -> SettingsStore.saveImageTemplate(template)
         }
     }
 
@@ -304,6 +305,32 @@ fun VideoEditorScreen(uri: Uri, onBack: () -> Unit) {
                 } catch (t: Throwable) {
                     Diag.error(ErrorCodes.STICKER_LOAD, "VideoEditor", "Unable to import sticker", t)
                     errorMessage = "Could not import that sticker (${ErrorCodes.STICKER_LOAD}). ${t.message ?: ""}"
+                }
+            }
+        }
+    }
+
+    val imageLayerPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { picked ->
+        if (picked == null) {
+            Diag.warn(ErrorCodes.IMG_LOAD, "VideoEditor", "Image layer picker cancelled")
+        } else {
+            scope.launch {
+                try {
+                    val path = withContext(Dispatchers.IO) {
+                        MediaUtils.copyStickerToInternal(context, picked)
+                    }
+                    addOverlay(
+                        SettingsStore.loadImageTemplate().copy(
+                            kind = OverlayKind.IMAGE,
+                            stickerPath = path,
+                            builtinSticker = ""
+                        )
+                    )
+                } catch (t: Throwable) {
+                    Diag.error(ErrorCodes.IMG_LOAD, "VideoEditor", "Unable to import image layer", t)
+                    errorMessage = "Could not add that image layer (${ErrorCodes.IMG_LOAD}). ${t.message ?: ""}"
                 }
             }
         }
@@ -399,7 +426,10 @@ fun VideoEditorScreen(uri: Uri, onBack: () -> Unit) {
                 }
             } else if (info != null) {
                 val aspect = info.width.toFloat() / info.height.toFloat().coerceAtLeast(1f)
-                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                BoxWithConstraints(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
                     val boxAspect = maxWidth.value / maxHeight.value.coerceAtLeast(0.01f)
                     val sizeModifier = if (aspect >= boxAspect) Modifier.fillMaxWidth() else Modifier.fillMaxHeight()
                     Box(
@@ -512,7 +542,8 @@ fun VideoEditorScreen(uri: Uri, onBack: () -> Unit) {
                 when (tab) {
                     VID_TAB_ADD -> OverlayAddPanel(
                         onAdd = { addOverlay(it) },
-                        onRequestCustomSticker = { stickerPicker.launch("image/*") }
+                        onRequestCustomSticker = { stickerPicker.launch("image/*") },
+                        onRequestImageLayer = { imageLayerPicker.launch("image/*") }
                     )
                     VID_TAB_EDIT -> {
                         val selected = overlays.firstOrNull { it.id == selectedId }

@@ -72,3 +72,22 @@ Snappy Edit — change log
 - Fixed compile error in hue matrix (ColorMatrix.array accessor) then v1.1.0 build (run 53165791337) and
   release (run 53166089314) both succeeded on GitHub Actions.
 - Release asset copied to apk/SnappyEdit.apk and Backup/SnappyEdit-v1.1.0.apk; v1.0.0/v1.0.1 backups untouched.
+
+2027-01-01  v1.2.0  Image layers, one-finger corner resize, centered canvas
+- Uploaded image editing made explicit and more capable: Crop/Rotate tab now clearly edits the
+  uploaded photo (rotate left/right, flip H/V, straighten, interactive crop with corner handles and
+  aspect ratio lock) and adds an export resize option (Original / 720 / 1080 / 1440 / 2048 / 4096 px
+  long edge; downscale only). GeometrySettings JSON/persistence extended with resizeLongEdge.
+- Added image overlay layers: new OverlayKind.IMAGE + Defaults.imageTemplate, SettingsStore
+  load/saveImageTemplate and Profile imageTemplate; "Image" button in Add overlay picks any image,
+  copies it into app storage, layers it over the uploaded photo/slideshow/video with drag, resize,
+  rotate, opacity, animations and timeline support. Rendering, bounds, hit-testing, describe and
+  selection handles updated for IMAGE layers.
+- Gesture overhaul in OverlayCanvas (unified awaitEachGesture): one-finger drag on an overlay moves
+  it; one-finger drag on any white corner handle of the selected overlay resizes it (distance ratio
+  from center); two-finger pinch on selected overlay resizes/rotates it; pinch on empty area
+  zooms/pans the canvas view; double-tap resets zoom; tap selects/opens options. Auto-select on
+  drag remains silent (does not reopen options after OK). Selection now draws 4 white corner handles.
+- Centered the editing canvas: BoxWithConstraints for photo, slideshow and video previews now uses
+  contentAlignment = Alignment.Center so portrait/landscape media is centered instead of left/top.
+- Version 1.2.0 / versionCode 4; v1.1.0 backup retained.

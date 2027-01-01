@@ -76,7 +76,12 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
     var recolor by remember { mutableStateOf(SettingsStore.loadRecolor()) }
     var geometry by remember {
         val savedGeometry = SettingsStore.loadGeometry()
-        mutableStateOf(GeometrySettings(cropRatio = savedGeometry.cropRatio))
+        mutableStateOf(
+            GeometrySettings(
+                cropRatio = savedGeometry.cropRatio,
+                resizeLongEdge = savedGeometry.resizeLongEdge
+            )
+        )
     }
     val overlays = remember { mutableStateListOf<OverlayItem>() }
     var selectedId by remember { mutableStateOf<String?>(null) }
@@ -178,6 +183,7 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
             OverlayKind.TEXT -> SettingsStore.saveTextTemplate(template)
             OverlayKind.EMOJI -> SettingsStore.saveEmojiTemplate(template)
             OverlayKind.STICKER -> SettingsStore.saveStickerTemplate(template)
+            OverlayKind.IMAGE -> SettingsStore.saveImageTemplate(template)
         }
     }
 
@@ -234,6 +240,32 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
         }
     }
 
+    val imageLayerPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { picked ->
+        if (picked == null) {
+            Diag.warn(ErrorCodes.IMG_LOAD, "ImageEditor", "Image layer picker cancelled")
+        } else {
+            scope.launch {
+                try {
+                    val path = withContext(Dispatchers.IO) {
+                        MediaUtils.copyStickerToInternal(context, picked)
+                    }
+                    addOverlay(
+                        SettingsStore.loadImageTemplate().copy(
+                            kind = OverlayKind.IMAGE,
+                            stickerPath = path,
+                            builtinSticker = ""
+                        )
+                    )
+                } catch (t: Throwable) {
+                    Diag.error(ErrorCodes.IMG_LOAD, "ImageEditor", "Unable to import image layer", t)
+                    errorMessage = "Could not add that image layer (${ErrorCodes.IMG_LOAD}). ${t.message ?: ""}"
+                }
+            }
+        }
+    }
+
     fun exportImage() {
         val src = baseBitmap
         if (src == null) {
@@ -267,9 +299,17 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                             cur, filter, overlays.toList(), null
                         )
                         if (cur !== src) cur.recycle()
+                        val targetLongEdge = geometry.resizeLongEdge
+                        val finalBitmap = if (targetLongEdge > 0) {
+                            val scaled = ImageEffects.scaleCopy(composed, targetLongEdge)
+                            if (scaled !== composed) composed.recycle()
+                            scaled
+                        } else {
+                            composed
+                        }
                         val bytes = ByteArrayOutputStream()
-                        composed.compress(Bitmap.CompressFormat.JPEG, 95, bytes)
-                        composed.recycle()
+                        finalBitmap.compress(Bitmap.CompressFormat.JPEG, 95, bytes)
+                        finalBitmap.recycle()
                         val name = MediaUtils.timestampName("SnappyEdit", "jpg")
                         val saved = MediaUtils.saveBytesToDownloads(
                             context, name, "image/jpeg", bytes.toByteArray()
@@ -343,7 +383,10 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                     Text(text = "Loading photo…", color = TextSecondary, fontSize = 12.sp)
                 }
             } else if (bmp != null) {
-                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                BoxWithConstraints(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
                     val boxAspect = maxWidth.value / maxHeight.value.coerceAtLeast(0.01f)
                     if (tab == TAB_CROP) {
                         val cropBitmap = orientedPreview ?: bmp
@@ -394,7 +437,7 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                 items = listOf(
                     TAB_ADD to "Add",
                     TAB_EDIT to "Edit",
-                    TAB_CROP to "Crop",
+                    TAB_CROP to "Crop/Rotate",
                     TAB_FILTERS to "Filters",
                     TAB_RECOLOUR to "Recolour"
                 ),
@@ -409,7 +452,8 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                 when (tab) {
                     TAB_ADD -> OverlayAddPanel(
                         onAdd = { addOverlay(it) },
-                        onRequestCustomSticker = { stickerPicker.launch("image/*") }
+                        onRequestCustomSticker = { stickerPicker.launch("image/*") },
+                        onRequestImageLayer = { imageLayerPicker.launch("image/*") }
                     )
                     TAB_EDIT -> {
                         val selected = overlays.firstOrNull { it.id == selectedId }
@@ -505,7 +549,30 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Drag the white corners on the preview to crop, or drag inside the crop box to reposition it. The overlay position/zoom on the photo is non-destructive: rotation, flips, straighten and crop are applied before filters, recolour and overlays on export.",
+                                text = "Drag the white corners on the preview to crop, or drag inside the crop box to reposition it. Rotation, flips, straighten, crop and output resize are applied to the uploaded photo itself and are non-destructive: you can always return to this tab to adjust them. Rotate/flip/crop also work on the uploaded image while overlays stay independently editable.",
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            SectionLabel("Resize uploaded image (on export)")
+                            Spacer(modifier = Modifier.height(6.dp))
+                            ChipRow(
+                                items = listOf(
+                                    0 to "Original",
+                                    720 to "720 px",
+                                    1080 to "1080 px",
+                                    1440 to "1440 px",
+                                    2048 to "2048 px",
+                                    4096 to "4096 px"
+                                ),
+                                selected = geometry.resizeLongEdge.toString(),
+                                onSelect = { value ->
+                                    geometry = geometry.copy(resizeLongEdge = value.toInt())
+                                }
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Longest edge of the exported photo. Images are only scaled down, never upscaled beyond their cropped resolution.",
                                 color = TextSecondary,
                                 fontSize = 11.sp
                             )
@@ -518,7 +585,10 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                                     text = "Reset rotation & crop",
                                     modifier = Modifier.weight(1f),
                                     onClick = {
-                                        geometry = GeometrySettings(cropRatio = geometry.cropRatio)
+                                        geometry = GeometrySettings(
+                                            cropRatio = geometry.cropRatio,
+                                            resizeLongEdge = geometry.resizeLongEdge
+                                        )
                                     }
                                 )
                                 ActionButton(

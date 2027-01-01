@@ -146,6 +146,7 @@ fun SlideshowScreen(uris: List<Uri>, onBack: () -> Unit) {
             OverlayKind.TEXT -> SettingsStore.saveTextTemplate(template)
             OverlayKind.EMOJI -> SettingsStore.saveEmojiTemplate(template)
             OverlayKind.STICKER -> SettingsStore.saveStickerTemplate(template)
+            OverlayKind.IMAGE -> SettingsStore.saveImageTemplate(template)
         }
     }
 
@@ -190,6 +191,32 @@ fun SlideshowScreen(uris: List<Uri>, onBack: () -> Unit) {
                 } catch (t: Throwable) {
                     Diag.error(ErrorCodes.STICKER_LOAD, "Slideshow", "Unable to import sticker", t)
                     errorMessage = "Could not import that sticker (${ErrorCodes.STICKER_LOAD}). ${t.message ?: ""}"
+                }
+            }
+        }
+    }
+
+    val imageLayerPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { picked ->
+        if (picked == null) {
+            Diag.warn(ErrorCodes.IMG_LOAD, "Slideshow", "Image layer picker cancelled")
+        } else {
+            scope.launch {
+                try {
+                    val path = withContext(Dispatchers.IO) {
+                        MediaUtils.copyStickerToInternal(context, picked)
+                    }
+                    addOverlay(
+                        SettingsStore.loadImageTemplate().copy(
+                            kind = OverlayKind.IMAGE,
+                            stickerPath = path,
+                            builtinSticker = ""
+                        )
+                    )
+                } catch (t: Throwable) {
+                    Diag.error(ErrorCodes.IMG_LOAD, "Slideshow", "Unable to import image layer", t)
+                    errorMessage = "Could not add that image layer (${ErrorCodes.IMG_LOAD}). ${t.message ?: ""}"
                 }
             }
         }
@@ -333,7 +360,10 @@ fun SlideshowScreen(uris: List<Uri>, onBack: () -> Unit) {
                 }
             } else if (bmp != null) {
                 val aspect = bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f)
-                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                BoxWithConstraints(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
                     val boxAspect = maxWidth.value / maxHeight.value.coerceAtLeast(0.01f)
                     val displayFilter = FilterSettings(vignette = filter.vignette)
                     val displayBitmap = recoloredPoster ?: bmp
@@ -383,7 +413,8 @@ fun SlideshowScreen(uris: List<Uri>, onBack: () -> Unit) {
                 when (tab) {
                     SS_TAB_OVERLAYS -> OverlayAddPanel(
                         onAdd = { addOverlay(it) },
-                        onRequestCustomSticker = { stickerPicker.launch("image/*") }
+                        onRequestCustomSticker = { stickerPicker.launch("image/*") },
+                        onRequestImageLayer = { imageLayerPicker.launch("image/*") }
                     )
                     SS_TAB_EDIT -> {
                         val selected = overlays.firstOrNull { it.id == selectedId }

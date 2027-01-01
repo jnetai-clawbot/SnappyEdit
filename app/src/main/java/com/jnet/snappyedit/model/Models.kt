@@ -196,6 +196,7 @@ object OverlayKind {
     const val TEXT = "TEXT"
     const val EMOJI = "EMOJI"
     const val STICKER = "STICKER"
+    const val IMAGE = "IMAGE"
 }
 
 object TextStyles {
@@ -399,7 +400,8 @@ data class GeometrySettings(
     val cropTop: Float = 0f,
     val cropRight: Float = 1f,
     val cropBottom: Float = 1f,
-    val cropRatio: String = CropRatios.FREE
+    val cropRatio: String = CropRatios.FREE,
+    val resizeLongEdge: Int = 0
 ) {
     val hasCrop: Boolean
         get() = cropLeft > 0.001f || cropTop > 0.001f || cropRight < 0.999f ||
@@ -423,6 +425,7 @@ data class GeometrySettings(
         put("cropRight", cropRight.toDouble())
         put("cropBottom", cropBottom.toDouble())
         put("cropRatio", cropRatio)
+        put("resizeLongEdge", resizeLongEdge)
     }
 
     companion object {
@@ -437,7 +440,8 @@ data class GeometrySettings(
                 cropTop = obj.optDouble("cropTop", 0.0).toFloat().coerceIn(0f, 0.98f),
                 cropRight = obj.optDouble("cropRight", 1.0).toFloat().coerceIn(0.02f, 1f),
                 cropBottom = obj.optDouble("cropBottom", 1.0).toFloat().coerceIn(0.02f, 1f),
-                cropRatio = obj.optString("cropRatio", CropRatios.FREE)
+                cropRatio = obj.optString("cropRatio", CropRatios.FREE),
+                resizeLongEdge = obj.optInt("resizeLongEdge", 0).coerceIn(0, 8192)
             )
         }
     }
@@ -531,6 +535,7 @@ data class Profile(
     val textTemplate: OverlayItem = Defaults.textTemplate(),
     val emojiTemplate: OverlayItem = Defaults.emojiTemplate(),
     val stickerTemplate: OverlayItem = Defaults.stickerTemplate(),
+    val imageTemplate: OverlayItem = Defaults.imageTemplate(),
     val slideshow: SlideshowSettings = SlideshowSettings(),
     val video: VideoSettings = VideoSettings()
 ) {
@@ -542,6 +547,7 @@ data class Profile(
         put("textTemplate", textTemplate.toJson())
         put("emojiTemplate", emojiTemplate.toJson())
         put("stickerTemplate", stickerTemplate.toJson())
+        put("imageTemplate", imageTemplate.toJson())
         put("slideshow", slideshow.toJson())
         put("video", video.toJson())
     }
@@ -558,6 +564,8 @@ data class Profile(
                 ?: Defaults.emojiTemplate(),
             stickerTemplate = OverlayItem.fromJson(obj.optJSONObject("stickerTemplate"))
                 ?: Defaults.stickerTemplate(),
+            imageTemplate = OverlayItem.fromJson(obj.optJSONObject("imageTemplate"))
+                ?: Defaults.imageTemplate(),
             slideshow = SlideshowSettings.fromJson(obj.optJSONObject("slideshow")),
             video = VideoSettings.fromJson(obj.optJSONObject("video"))
         )
@@ -618,6 +626,22 @@ object Defaults {
         startMs = 0L,
         endMs = Long.MAX_VALUE,
         builtinSticker = StickerIds.STAR
+    )
+
+    fun imageTemplate(): OverlayItem = OverlayItem(
+        id = "template-image",
+        kind = OverlayKind.IMAGE,
+        text = "",
+        textColor = 0xFFFFFFFF,
+        accentColor = 0xFFFFFFFF,
+        ringColor = 0xFF000000,
+        x = 0.5f,
+        y = 0.5f,
+        size = 0.5f,
+        rotation = 0f,
+        opacity = 1f,
+        startMs = 0L,
+        endMs = Long.MAX_VALUE
     )
 }
 

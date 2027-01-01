@@ -237,6 +237,7 @@ object OverlayRenderer {
             }
             OverlayKind.EMOJI -> drawEmoji(canvas, item, cx, cy, minDim, state.scale, alpha)
             OverlayKind.STICKER -> drawSticker(canvas, item, cx, cy, minDim, state.scale, alpha)
+            OverlayKind.IMAGE -> drawImageLayer(canvas, item, cx, cy, minDim, state.scale, alpha)
             else -> {}
         }
         canvas.restore()
@@ -505,6 +506,39 @@ object OverlayRenderer {
         }
     }
 
+    private fun drawImageLayer(
+        canvas: Canvas,
+        item: OverlayItem,
+        cx: Float,
+        cy: Float,
+        minDim: Float,
+        scale: Float,
+        animAlpha: Float
+    ) {
+        val s = (item.size * minDim * scale).coerceAtLeast(8f)
+        val bmp = StickerCache.load(item.stickerPath)
+        if (bmp != null && bmp.width > 0 && bmp.height > 0) {
+            val baseW = s
+            val baseH = s * bmp.height.toFloat() / bmp.width.toFloat()
+            val dst = RectF(cx - baseW / 2f, cy - baseH / 2f, cx + baseW / 2f, cy + baseH / 2f)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            val baseAlpha = (((item.textColor ushr 24) and 0xFF) / 255f)
+            paint.alpha = (item.opacity * animAlpha * baseAlpha * 255f).toInt().coerceIn(0, 255)
+            canvas.drawBitmap(bmp, null, dst, paint)
+        } else {
+            val rect = RectF(cx - s / 2f, cy - s / 2f, cx + s / 2f, cy + s / 2f)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            paint.style = Paint.Style.FILL
+            paint.color = colorAlpha(item.accentColor, item, animAlpha * 0.35f)
+            canvas.drawRoundRect(rect, s * 0.08f, s * 0.08f, paint)
+            val border = Paint(Paint.ANTI_ALIAS_FLAG)
+            border.style = Paint.Style.STROKE
+            border.strokeWidth = max(2f, s * 0.03f)
+            border.color = colorAlpha(item.ringColor, item, animAlpha)
+            canvas.drawRoundRect(rect, s * 0.08f, s * 0.08f, border)
+        }
+    }
+
     private fun stickerFillPaint(item: OverlayItem, a: Float): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
         color = colorAlpha(item.accentColor, item, a)
@@ -713,7 +747,7 @@ object OverlayRenderer {
                 val d = item.size * minDim
                 RectF(cx - d / 2f, cy - d / 2f, cx + d / 2f, cy + d / 2f)
             }
-            OverlayKind.STICKER -> {
+            OverlayKind.STICKER, OverlayKind.IMAGE -> {
                 val s = item.size * minDim
                 if (item.stickerPath.isNotBlank()) {
                     val bmp = StickerCache.load(item.stickerPath)
@@ -778,12 +812,23 @@ object OverlayRenderer {
         val handle = Paint(Paint.ANTI_ALIAS_FLAG)
         handle.style = Paint.Style.FILL
         handle.color = 0xFFFFFFFF.toInt()
-        canvas.drawCircle(rect.right, rect.bottom, stroke * 2.2f, handle)
         val handleStroke = Paint(Paint.ANTI_ALIAS_FLAG)
         handleStroke.style = Paint.Style.STROKE
         handleStroke.strokeWidth = stroke
         handleStroke.color = 0xFF4DD0E1.toInt()
-        canvas.drawCircle(rect.right, rect.bottom, stroke * 2.2f, handleStroke)
+        val handleRadius = max(stroke * 2.6f, minDim * 0.011f)
+        val corners = floatArrayOf(
+            rect.left, rect.top,
+            rect.right, rect.top,
+            rect.left, rect.bottom,
+            rect.right, rect.bottom
+        )
+        for (i in 0 until 4) {
+            val hx = corners[i * 2]
+            val hy = corners[i * 2 + 1]
+            canvas.drawCircle(hx, hy, handleRadius, handle)
+            canvas.drawCircle(hx, hy, handleRadius, handleStroke)
+        }
         canvas.restore()
     }
 
@@ -806,6 +851,7 @@ object OverlayRenderer {
         return when (item.kind) {
             OverlayKind.TEXT -> "Text \"${item.text.replace("\n", " ").take(18)}\" (${item.style})"
             OverlayKind.EMOJI -> "Emoji ${item.text}"
+            OverlayKind.IMAGE -> "Image layer ${item.stickerPath.substringAfterLast('/').ifBlank { "(missing)" }}"
             else -> "Sticker ${item.stickerPath.ifBlank { item.builtinSticker }}"
         }
     }

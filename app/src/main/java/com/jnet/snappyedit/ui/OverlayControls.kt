@@ -46,6 +46,7 @@ import kotlin.math.roundToInt
 fun OverlayAddPanel(
     onAdd: (OverlayItem) -> Unit,
     onRequestCustomSticker: () -> Unit,
+    onRequestImageLayer: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var showEmoji by remember { mutableStateOf(false) }
@@ -85,10 +86,13 @@ fun OverlayAddPanel(
             )
             ActionButton(text = "Emoji", onClick = { showEmoji = true })
             ActionButton(text = "Sticker", onClick = { showStickers = true })
+            if (onRequestImageLayer != null) {
+                ActionButton(text = "Image", onClick = { onRequestImageLayer() })
+            }
         }
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "Tap an overlay to open its options, or just drag it on the preview to move it (pinch with two fingers to resize and rotate). Press OK in the Edit tab to close the options and keep editing the photo — pinch on empty image area to zoom in/out and double-tap to reset zoom.",
+            text = "Tap an overlay to open its options, or drag it to move it. Drag a white corner handle with one finger to resize it, or pinch with two fingers to resize and rotate. Add Image overlays to layer extra photos onto the main image. Press OK in the Edit tab to close options; pinch on empty image area to zoom in/out and double-tap to reset zoom.",
             color = TextSecondary,
             fontSize = 11.sp
         )
@@ -256,6 +260,14 @@ fun OverlayEditPanel(
             Spacer(modifier = Modifier.height(10.dp))
         }
 
+        if (item.kind == OverlayKind.IMAGE) {
+            Text(
+                text = "Image layer: drag to move, drag any white corner handle with one finger to resize, or pinch with two fingers to resize/rotate. Opacity, rotation, animations and timeline are below.",
+                color = TextSecondary,
+                fontSize = 11.sp
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+        } else {
         SectionLabel("Colours")
         Spacer(modifier = Modifier.height(6.dp))
         ColorSwatchRow(
@@ -279,6 +291,8 @@ fun OverlayEditPanel(
             onClick = { picker = ColorTarget.RING }
         )
         Spacer(modifier = Modifier.height(10.dp))
+
+        }
 
         LabeledSlider(
             label = "Size",

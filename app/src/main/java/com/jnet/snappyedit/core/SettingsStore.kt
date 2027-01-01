@@ -30,6 +30,7 @@ object SettingsStore {
     private const val KEY_TEXT_TPL = "text_template"
     private const val KEY_EMOJI_TPL = "emoji_template"
     private const val KEY_STICKER_TPL = "sticker_template"
+    private const val KEY_IMAGE_TPL = "image_template"
     private const val KEY_SLIDESHOW = "slideshow"
     private const val KEY_VIDEO = "video"
     private const val KEY_PROFILES = "profiles"
@@ -42,6 +43,7 @@ object SettingsStore {
     private var textCache: OverlayItem? = null
     private var emojiCache: OverlayItem? = null
     private var stickerCache: OverlayItem? = null
+    private var imageCache: OverlayItem? = null
     private var slideshowCache: SlideshowSettings? = null
     private var videoCache: VideoSettings? = null
 
@@ -186,6 +188,19 @@ object SettingsStore {
         saveTemplate(KEY_STICKER_TPL, stickerCache!!)
     }
 
+    fun loadImageTemplate(): OverlayItem {
+        imageCache?.let { return it }
+        val tpl = loadTemplate(KEY_IMAGE_TPL, Defaults.imageTemplate())
+            .copy(kind = OverlayKind.IMAGE)
+        imageCache = tpl
+        return tpl
+    }
+
+    fun saveImageTemplate(item: OverlayItem) {
+        imageCache = item.copy(kind = OverlayKind.IMAGE)
+        saveTemplate(KEY_IMAGE_TPL, imageCache!!)
+    }
+
     // ----- slideshow -----
     fun loadSlideshow(): SlideshowSettings {
         slideshowCache?.let { return it }
@@ -241,6 +256,7 @@ object SettingsStore {
         textTemplate = loadTextTemplate(),
         emojiTemplate = loadEmojiTemplate(),
         stickerTemplate = loadStickerTemplate(),
+        imageTemplate = loadImageTemplate(),
         slideshow = loadSlideshow(),
         video = loadVideo()
     )
@@ -291,6 +307,7 @@ object SettingsStore {
         saveTextTemplate(profile.textTemplate)
         saveEmojiTemplate(profile.emojiTemplate)
         saveStickerTemplate(profile.stickerTemplate)
+        saveImageTemplate(profile.imageTemplate)
         saveSlideshow(profile.slideshow)
         saveVideo(profile.video)
         Diag.info(ErrorCodes.PREF_LOAD, "SettingsStore", "Applied profile '${profile.name}'")
