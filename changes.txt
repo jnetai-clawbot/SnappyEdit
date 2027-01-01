@@ -168,3 +168,22 @@ Snappy Edit — change log
 - Version 1.4.0 / versionCode 9; v1.3.2 backup retained.
 - v1.4.0 build run 53186563376 and release run succeeded; release asset copied to apk/SnappyEdit.apk
   and Backup/SnappyEdit-v1.4.0.apk (earlier backups untouched).
+
+2027-01-01  v1.4.1  Heal filled circles + zoom, unlimited undo/redo, live preview
+- HealCanvas: heal selection spots are now filled translucent pink circles with a white outline
+  (plus a filled cyan brush-size preview circle), instead of outlines only.
+- Heal tool zoom/pan: two-finger pinch zooms (1x-8x) and pans the image while one-finger tap/drag
+  paints heal spots; zoom is viewing-only and ImageEditor auto-resets healZoom/healPan to 1x/zero
+  before export. Added Zoom in / Zoom out / Reset zoom buttons and a zoom % readout in the Heal tab.
+  Tap vs drag handled with touch slop so pinch zooming does not paint accidental spots; drags add
+  interpolated filled spots along the stroke.
+- Unlimited Undo/Redo in the image editor: EditorSnapshot captures filter, recolour, geometry,
+  overlays and healSpots. Toolbar row under the top bar has Undo and Redo buttons with enabled state
+  and step counts; history coalesces continuous gestures/slider drags within 800ms so one undo
+  reverts a whole drag/stroke. Covers every edit: filters, presets, recolour, geometry/crop/rotate/
+  resize, overlays add/edit/move/resize/delete, heal spots add/remove/clear.
+- Live preview toggle (OFF by default) in the image editor toolbar: shows the final composition
+  (filters + recolour + heal + overlays + vignette) with interaction disabled and selection/spot
+  circles hidden, hides the tool panel and shows a "Back to editing" button; OverlayCanvas gained
+  interactive=false mode that still allows view zoom/pan.
+- Version 1.4.1 / versionCode 10; v1.4.0 backup retained.

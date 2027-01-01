@@ -34,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -98,6 +99,84 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
     var showReplaceColors by remember { mutableStateOf(false) }
     val healSpots = remember { mutableStateListOf<HealSpot>() }
     var healBrush by remember { mutableStateOf(0.02f) }
+    var healZoom by remember { mutableStateOf(1f) }
+    var healPan by remember { mutableStateOf(Offset.Zero) }
+    var previewMode by remember { mutableStateOf(false) }
+    val undoStack = remember { mutableStateListOf<EditorSnapshot>() }
+    val redoStack = remember { mutableStateListOf<EditorSnapshot>() }
+    val historyCoalescer = remember { HistoryCoalescer() }
+
+    fun snapshotState(): EditorSnapshot = EditorSnapshot(
+        filter = filter,
+        recolor = recolor,
+        geometry = geometry,
+        overlays = overlays.toList(),
+        healSpots = healSpots.toList()
+    )
+
+    fun pushHistory(tag: String? = null) {
+        val now = System.currentTimeMillis()
+        if (tag != null && tag == historyCoalescer.lastTag &&
+            now - historyCoalescer.lastTime < 800L
+        ) {
+            historyCoalescer.lastTime = now
+            return
+        }
+        undoStack.add(snapshotState())
+        redoStack.clear()
+        historyCoalescer.lastTag = tag
+        historyCoalescer.lastTime = now
+    }
+
+    fun applySnapshot(snapshot: EditorSnapshot) {
+        filter = snapshot.filter
+        recolor = snapshot.recolor
+        geometry = snapshot.geometry
+        overlays.clear()
+        overlays.addAll(snapshot.overlays)
+        healSpots.clear()
+        healSpots.addAll(snapshot.healSpots)
+        if (selectedId != null && overlays.none { it.id == selectedId }) {
+            selectedId = null
+        }
+    }
+
+    fun undoEdit() {
+        if (undoStack.isNotEmpty()) {
+            historyCoalescer.lastTag = null
+            redoStack.add(snapshotState())
+            applySnapshot(undoStack.removeAt(undoStack.lastIndex))
+        }
+    }
+
+    fun redoEdit() {
+        if (redoStack.isNotEmpty()) {
+            historyCoalescer.lastTag = null
+            undoStack.add(snapshotState())
+            applySnapshot(redoStack.removeAt(redoStack.lastIndex))
+        }
+    }
+
+    fun updateFilter(newFilter: FilterSettings) {
+        if (newFilter != filter) {
+            pushHistory(if (newFilter.preset == "Custom") "filter" else null)
+            filter = newFilter
+        }
+    }
+
+    fun updateRecolor(newRecolor: RecolorSettings, tag: String? = null) {
+        if (newRecolor != recolor) {
+            pushHistory(tag)
+            recolor = newRecolor
+        }
+    }
+
+    fun updateGeometry(newGeometry: GeometrySettings, tag: String? = null) {
+        if (newGeometry != geometry) {
+            pushHistory(tag)
+            geometry = newGeometry
+        }
+    }
 
     LaunchedEffect(filter) { SettingsStore.saveFilter(filter) }
     LaunchedEffect(recolor) { SettingsStore.saveRecolor(recolor) }
@@ -205,7 +284,8 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
 
     fun updateOverlay(updated: OverlayItem) {
         val index = overlays.indexOfFirst { it.id == updated.id }
-        if (index >= 0) {
+        if (index >= 0 && overlays[index] != updated) {
+            pushHistory("overlay-${updated.id}")
             overlays[index] = updated
             persistTemplate(updated)
         }
@@ -217,6 +297,7 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
             startMs = 0L,
             endMs = Long.MAX_VALUE
         )
+        pushHistory(null)
         overlays.add(created)
         selectedId = created.id
         tab = TAB_EDIT
@@ -288,6 +369,9 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
             errorMessage = "No image loaded yet (${ErrorCodes.IMG_EXPORT})."
             return
         }
+        // Auto zoom out of the preview before exporting (export uses full-resolution pixels).
+        healZoom = 1f
+        healPan = Offset.Zero
         busy = true
         scope.launch {
             try {
@@ -391,6 +475,39 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
             )
         }
 
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ActionButton(
+                text = "Undo",
+                enabled = undoStack.isNotEmpty(),
+                onClick = { undoEdit() }
+            )
+            ActionButton(
+                text = "Redo",
+                enabled = redoStack.isNotEmpty(),
+                onClick = { redoEdit() }
+            )
+            ActionButton(
+                text = if (previewMode) "Live preview: ON" else "Live preview: OFF",
+                primary = previewMode,
+                onClick = {
+                    previewMode = !previewMode
+                    if (previewMode) selectedId = null
+                }
+            )
+            Text(
+                text = "${undoStack.size} undo / ${redoStack.size} redo",
+                color = TextSecondary,
+                fontSize = 10.sp
+            )
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -407,17 +524,35 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                 }
             } else if (bmp != null) {
                 CenteredCanvasHost(
-                    aspectRatio = if (tab == TAB_CROP) orientedAspect else displayAspect,
+                    aspectRatio = if (tab == TAB_CROP && !previewMode) orientedAspect else displayAspect,
                     modifier = Modifier.fillMaxSize()
                 ) { canvasModifier ->
-                    if (tab == TAB_CROP) {
+                    if (previewMode) {
+                        val displayBitmap = processedPreview ?: orientedPreview ?: bmp
+                        OverlayCanvas(
+                            bitmap = displayBitmap,
+                            items = overlays,
+                            selectedId = null,
+                            filter = FilterSettings(vignette = filter.vignette),
+                            timeMs = null,
+                            aspectRatio = displayAspect,
+                            resetViewKey = viewResetKey,
+                            interactive = false,
+                            modifier = canvasModifier,
+                            onSelect = {},
+                            onAutoSelect = null,
+                            onUpdate = {}
+                        )
+                    } else if (tab == TAB_CROP) {
                         val cropBitmap = orientedPreview ?: bmp
                         CropCanvas(
                             bitmap = cropBitmap,
                             crop = Geometry.rectOf(geometry),
                             ratioName = geometry.cropRatio,
                             modifier = canvasModifier,
-                            onChange = { rect -> geometry = Geometry.withRect(geometry, rect) }
+                            onChange = { rect ->
+                                updateGeometry(Geometry.withRect(geometry, rect), "crop")
+                            }
                         )
                     } else if (tab == TAB_HEAL) {
                         val healBitmap = processedPreview ?: orientedPreview ?: bmp
@@ -425,9 +560,18 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                             bitmap = healBitmap,
                             spots = healSpots.toList(),
                             brushRadius = healBrush,
+                            viewScale = healZoom,
+                            viewOffset = healPan,
                             modifier = canvasModifier,
                             aspectRatio = displayAspect,
-                            onAddSpot = { x, y, r -> healSpots.add(HealSpot(x, y, r)) }
+                            onViewChange = { scale, offset ->
+                                healZoom = scale
+                                healPan = offset
+                            },
+                            onAddSpot = { x, y, r ->
+                                pushHistory("heal-stroke")
+                                healSpots.add(HealSpot(x, y, r))
+                            }
                         )
                     } else {
                         val displayBitmap = processedPreview ?: orientedPreview ?: bmp
@@ -454,6 +598,27 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
             }
         }
 
+        if (previewMode) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "Live preview — final result before export (filters, recolour, heal and overlays applied; selection circles hidden)",
+                    color = TextSecondary,
+                    fontSize = 11.sp
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                ActionButton(
+                    text = "Back to editing",
+                    primary = true,
+                    onClick = { previewMode = false }
+                )
+            }
+        } else {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -502,6 +667,7 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                                 playheadMs = 0L,
                                 onUpdate = { updateOverlay(it) },
                                 onDelete = {
+                                    pushHistory(null)
                                     overlays.removeAll { it.id == selected.id }
                                     selectedId = null
                                     tab = TAB_ADD
@@ -524,28 +690,28 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                                 ActionButton(
                                     text = "Rotate left",
                                     onClick = {
-                                        geometry = geometry.copy(
-                                            rotation = (geometry.rotation + 3) % 4
+                                        updateGeometry(
+                                            geometry.copy(rotation = (geometry.rotation + 3) % 4)
                                         )
                                     }
                                 )
                                 ActionButton(
                                     text = "Rotate right",
                                     onClick = {
-                                        geometry = geometry.copy(
-                                            rotation = (geometry.rotation + 1) % 4
+                                        updateGeometry(
+                                            geometry.copy(rotation = (geometry.rotation + 1) % 4)
                                         )
                                     }
                                 )
                                 ChipButton(
                                     text = "Flip H",
                                     selected = geometry.flipH,
-                                    onClick = { geometry = geometry.copy(flipH = !geometry.flipH) }
+                                    onClick = { updateGeometry(geometry.copy(flipH = !geometry.flipH)) }
                                 )
                                 ChipButton(
                                     text = "Flip V",
                                     selected = geometry.flipV,
-                                    onClick = { geometry = geometry.copy(flipV = !geometry.flipV) }
+                                    onClick = { updateGeometry(geometry.copy(flipV = !geometry.flipV)) }
                                 )
                             }
                             Spacer(modifier = Modifier.height(4.dp))
@@ -554,7 +720,7 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                                 value = geometry.straighten,
                                 valueRange = -45f..45f,
                                 onValueChange = {
-                                    geometry = geometry.copy(straighten = it)
+                                    updateGeometry(geometry.copy(straighten = it), "straighten")
                                 },
                                 valueText = String.format("%.1f°", geometry.straighten)
                             )
@@ -566,14 +732,16 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                                 selected = geometry.cropRatio,
                                 onSelect = { name ->
                                     if (name == CropRatios.FREE) {
-                                        geometry = geometry.copy(cropRatio = CropRatios.FREE)
+                                        updateGeometry(geometry.copy(cropRatio = CropRatios.FREE))
                                     } else {
                                         val dims = orientedDims ?: (1 to 1)
                                         val rect = Geometry.cropRectForRatio(
                                             name, dims.first, dims.second
                                         )
-                                        geometry = Geometry.withRect(
-                                            geometry.copy(cropRatio = name), rect
+                                        updateGeometry(
+                                            Geometry.withRect(
+                                                geometry.copy(cropRatio = name), rect
+                                            )
                                         )
                                     }
                                 }
@@ -594,9 +762,12 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                                 value = geometry.cropLeft,
                                 valueRange = 0f..(geometry.cropRight - 0.05f).coerceAtLeast(0.001f),
                                 onValueChange = { v ->
-                                    geometry = geometry.copy(
-                                        cropLeft = v.coerceIn(0f, (geometry.cropRight - 0.05f).coerceAtLeast(0f)),
-                                        cropRatio = CropRatios.FREE
+                                    updateGeometry(
+                                        geometry.copy(
+                                            cropLeft = v.coerceIn(0f, (geometry.cropRight - 0.05f).coerceAtLeast(0f)),
+                                            cropRatio = CropRatios.FREE
+                                        ),
+                                        "crop-edge"
                                     )
                                 },
                                 valueText = "${(geometry.cropLeft * 100).roundToInt()}%"
@@ -606,9 +777,12 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                                 value = geometry.cropRight,
                                 valueRange = (geometry.cropLeft + 0.05f).coerceAtMost(1f)..1f,
                                 onValueChange = { v ->
-                                    geometry = geometry.copy(
-                                        cropRight = v.coerceIn((geometry.cropLeft + 0.05f).coerceAtMost(1f), 1f),
-                                        cropRatio = CropRatios.FREE
+                                    updateGeometry(
+                                        geometry.copy(
+                                            cropRight = v.coerceIn((geometry.cropLeft + 0.05f).coerceAtMost(1f), 1f),
+                                            cropRatio = CropRatios.FREE
+                                        ),
+                                        "crop-edge"
                                     )
                                 },
                                 valueText = "${(geometry.cropRight * 100).roundToInt()}%"
@@ -618,9 +792,12 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                                 value = geometry.cropTop,
                                 valueRange = 0f..(geometry.cropBottom - 0.05f).coerceAtLeast(0.001f),
                                 onValueChange = { v ->
-                                    geometry = geometry.copy(
-                                        cropTop = v.coerceIn(0f, (geometry.cropBottom - 0.05f).coerceAtLeast(0f)),
-                                        cropRatio = CropRatios.FREE
+                                    updateGeometry(
+                                        geometry.copy(
+                                            cropTop = v.coerceIn(0f, (geometry.cropBottom - 0.05f).coerceAtLeast(0f)),
+                                            cropRatio = CropRatios.FREE
+                                        ),
+                                        "crop-edge"
                                     )
                                 },
                                 valueText = "${(geometry.cropTop * 100).roundToInt()}%"
@@ -630,9 +807,12 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                                 value = geometry.cropBottom,
                                 valueRange = (geometry.cropTop + 0.05f).coerceAtMost(1f)..1f,
                                 onValueChange = { v ->
-                                    geometry = geometry.copy(
-                                        cropBottom = v.coerceIn((geometry.cropTop + 0.05f).coerceAtMost(1f), 1f),
-                                        cropRatio = CropRatios.FREE
+                                    updateGeometry(
+                                        geometry.copy(
+                                            cropBottom = v.coerceIn((geometry.cropTop + 0.05f).coerceAtMost(1f), 1f),
+                                            cropRatio = CropRatios.FREE
+                                        ),
+                                        "crop-edge"
                                     )
                                 },
                                 valueText = "${(geometry.cropBottom * 100).roundToInt()}%"
@@ -656,7 +836,7 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                                 ),
                                 selected = geometry.resizeLongEdge.toString(),
                                 onSelect = { value ->
-                                    geometry = geometry.copy(resizeLongEdge = value.toInt())
+                                    updateGeometry(geometry.copy(resizeLongEdge = value.toInt()))
                                 }
                             )
                             Spacer(modifier = Modifier.height(4.dp))
@@ -674,9 +854,11 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                                     text = "Reset rotation & crop",
                                     modifier = Modifier.weight(1f),
                                     onClick = {
-                                        geometry = GeometrySettings(
-                                            cropRatio = geometry.cropRatio,
-                                            resizeLongEdge = geometry.resizeLongEdge
+                                        updateGeometry(
+                                            GeometrySettings(
+                                                cropRatio = geometry.cropRatio,
+                                                resizeLongEdge = geometry.resizeLongEdge
+                                            )
                                         )
                                     }
                                 )
@@ -695,7 +877,7 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                             SectionLabel("Heal / blemish remover")
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Tap or drag over a blemish, spot, pimple, scratch or small unwanted object to select it. Each spot clones surrounding texture from the ring around it and feathers the edge for a natural touch-up. You can paint several spots along a line by dragging. Spots are applied in the live preview and in the exported photo.",
+                                text = "Tap or drag with one finger over a blemish, spot, pimple, scratch or small unwanted object to select/heal it — every selection is shown as a filled circle. Pinch with two fingers to zoom in/out and pan for finer detail. Use Live preview in the toolbar above to see the final healed result without the circle overlays. Spots are applied in the preview and in the exported photo.",
                                 color = TextSecondary,
                                 fontSize = 11.sp
                             )
@@ -707,7 +889,45 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                                 onValueChange = { healBrush = it },
                                 valueText = "${(healBrush * 100).roundToInt()}% of short side"
                             )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            SectionLabel("Zoom for fine detail")
                             Spacer(modifier = Modifier.height(4.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                ActionButton(
+                                    text = "Zoom in",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { healZoom = (healZoom * 1.5f).coerceIn(1f, 8f) }
+                                )
+                                ActionButton(
+                                    text = "Zoom out",
+                                    enabled = healZoom > 1.001f,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        val newZoom = (healZoom / 1.5f).coerceIn(1f, 8f)
+                                        healZoom = newZoom
+                                        if (newZoom <= 1.001f) healPan = Offset.Zero
+                                    }
+                                )
+                                ActionButton(
+                                    text = "Reset zoom",
+                                    enabled = healZoom > 1.001f || healPan != Offset.Zero,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        healZoom = 1f
+                                        healPan = Offset.Zero
+                                    }
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Zoom ${(healZoom * 100).roundToInt()}% — pinch with two fingers to zoom/pan while selecting; zoom is only a viewing aid and resets automatically before export.",
+                                color = TextSecondary,
+                                fontSize = 10.sp
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -718,6 +938,7 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                                     modifier = Modifier.weight(1f),
                                     onClick = {
                                         if (healSpots.isNotEmpty()) {
+                                            pushHistory(null)
                                             healSpots.removeAt(healSpots.lastIndex)
                                         }
                                     }
@@ -726,12 +947,17 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                                     text = "Clear all spots",
                                     enabled = healSpots.isNotEmpty(),
                                     modifier = Modifier.weight(1f),
-                                    onClick = { healSpots.clear() }
+                                    onClick = {
+                                        if (healSpots.isNotEmpty()) {
+                                            pushHistory(null)
+                                            healSpots.clear()
+                                        }
+                                    }
                                 )
                             }
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = "${healSpots.size} heal spot(s) placed. Circle outlines are only shown while the Heal tab is open; the healed result stays in the photo preview and export.",
+                                text = "${healSpots.size} heal spot(s) placed. Filled circles are selection overlays only; turn on Live preview in the toolbar to see the clean healed result before export.",
                                 color = AccentCyan,
                                 fontSize = 11.sp
                             )
@@ -746,7 +972,7 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                         ) {
                             FilterSliders(
                                 filter = filter,
-                                onChange = { filter = it },
+                                onChange = { updateFilter(it) },
                                 extended = true
                             )
                         }
@@ -765,8 +991,7 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                                 label = "Enable recolour",
                                 checked = recolor.enabled,
                                 onCheckedChange = {
-                                    recolor = recolor.copy(enabled = it)
-                                    SettingsStore.saveRecolor(recolor)
+                                    updateRecolor(recolor.copy(enabled = it))
                                 }
                             )
                             Spacer(modifier = Modifier.height(8.dp))
@@ -786,25 +1011,26 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                                 label = "Tolerance",
                                 value = recolor.tolerance,
                                 valueRange = 0f..1f,
-                                onValueChange = { recolor = recolor.copy(tolerance = it) },
+                                onValueChange = { updateRecolor(recolor.copy(tolerance = it), "recolor") },
                                 valueText = "${(recolor.tolerance * 100).toInt()}%"
                             )
                             LabeledSlider(
                                 label = "Strength",
                                 value = recolor.strength,
                                 valueRange = 0f..1f,
-                                onValueChange = { recolor = recolor.copy(strength = it) },
+                                onValueChange = { updateRecolor(recolor.copy(strength = it), "recolor") },
                                 valueText = "${(recolor.strength * 100).toInt()}%"
                             )
                             ActionButton(
                                 text = "Reset recolour",
-                                onClick = { recolor = RecolorSettings() }
+                                onClick = { updateRecolor(RecolorSettings()) }
                             )
                             Spacer(modifier = Modifier.height(20.dp))
                         }
                     }
                 }
             }
+        }
         }
     }
 
@@ -815,7 +1041,7 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
             onDismiss = { showTargetColors = false },
             onPick = { color ->
                 showTargetColors = false
-                recolor = recolor.copy(targetColor = color, enabled = true)
+                updateRecolor(recolor.copy(targetColor = color, enabled = true))
             }
         )
     }
@@ -826,7 +1052,7 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
             onDismiss = { showReplaceColors = false },
             onPick = { color ->
                 showReplaceColors = false
-                recolor = recolor.copy(replaceColor = color, enabled = true)
+                updateRecolor(recolor.copy(replaceColor = color, enabled = true))
             }
         )
     }
@@ -862,3 +1088,17 @@ private const val TAB_CROP = "crop"
 private const val TAB_HEAL = "heal"
 private const val TAB_FILTERS = "filters"
 private const val TAB_RECOLOUR = "recolour"
+
+
+private data class EditorSnapshot(
+    val filter: FilterSettings,
+    val recolor: RecolorSettings,
+    val geometry: GeometrySettings,
+    val overlays: List<OverlayItem>,
+    val healSpots: List<HealSpot>
+)
+
+private class HistoryCoalescer {
+    var lastTime: Long = 0L
+    var lastTag: String? = null
+}

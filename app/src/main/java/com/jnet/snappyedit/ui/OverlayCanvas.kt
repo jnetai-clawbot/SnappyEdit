@@ -63,6 +63,7 @@ fun OverlayCanvas(
     modifier: Modifier = Modifier,
     aspectRatio: Float = 1f,
     resetViewKey: Any? = null,
+    interactive: Boolean = true,
     onSelect: (String?) -> Unit,
     onAutoSelect: ((OverlayItem) -> Unit)? = null,
     onUpdate: (OverlayItem) -> Unit
@@ -73,6 +74,7 @@ fun OverlayCanvas(
     val currentOnSelect by rememberUpdatedState(onSelect)
     val currentOnAutoSelect by rememberUpdatedState(onAutoSelect)
     val currentOnUpdate by rememberUpdatedState(onUpdate)
+    val currentInteractive by rememberUpdatedState(interactive)
     val density = LocalDensity.current
     val cornerTolerancePx = with(density) { 32.dp.toPx() }
 
@@ -156,7 +158,9 @@ fun OverlayCanvas(
                     var maxMove = 0f
                     var multiTouch = false
 
-                    if (selectedAtDown != null && hitAtDown?.id == selectedAtDown.id &&
+                    val interactiveNow = currentInteractive
+                    if (interactiveNow && selectedAtDown != null &&
+                        hitAtDown?.id == selectedAtDown.id &&
                         isNearCorner(
                             selectedAtDown, contentDown, w, h,
                             cornerTolerancePx / viewScale
@@ -168,7 +172,7 @@ fun OverlayCanvas(
                         val center = Offset(selectedAtDown.x * w, selectedAtDown.y * h)
                         startDist = hypot(contentDown.x - center.x, contentDown.y - center.y)
                             .coerceAtLeast(2f)
-                    } else if (hitAtDown != null) {
+                    } else if (interactiveNow && hitAtDown != null) {
                         targetId = hitAtDown.id
                         mode = MODE_MOVE
                         if (hitAtDown.id != currentSelected) {
@@ -189,8 +193,8 @@ fun OverlayCanvas(
                             val rotationChange = event.calculateRotation()
                             val panChange = event.calculatePan()
                             val centroid = event.calculateCentroid()
-                            var activeTargetId = currentSelected
-                            if (activeTargetId == null) {
+                            var activeTargetId = if (currentInteractive) currentSelected else null
+                            if (activeTargetId == null && currentInteractive) {
                                 val cp = toContent(centroid, w, h)
                                 if (cp.x in 0f..w && cp.y in 0f..h) {
                                     val hit = OverlayRenderer.hitTest(
@@ -308,10 +312,12 @@ fun OverlayCanvas(
                     }
 
                     if (!multiTouch && maxMove < touchSlop) {
-                        if (hitAtDown != null) {
-                            currentOnSelect(hitAtDown.id)
-                        } else {
-                            currentOnSelect(null)
+                        if (currentInteractive) {
+                            if (hitAtDown != null) {
+                                currentOnSelect(hitAtDown.id)
+                            } else {
+                                currentOnSelect(null)
+                            }
                         }
                         val now = System.currentTimeMillis()
                         if (now - lastTapTime < 320L &&
