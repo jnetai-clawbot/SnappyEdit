@@ -15,6 +15,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.VideoFrameProcessingException
 import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.GainProcessor
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.GlProgram
 import androidx.media3.common.util.GlUtil
@@ -37,6 +38,7 @@ import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import com.jnet.snappyedit.core.Diag
 import com.jnet.snappyedit.core.ErrorCodes
+import com.jnet.snappyedit.media.MediaUtils
 import com.jnet.snappyedit.model.FilterSettings
 import com.jnet.snappyedit.model.OverlayItem
 import com.jnet.snappyedit.model.RecolorSettings
@@ -188,6 +190,17 @@ void main() {
     }
 }
 
+data class AudioTrackRequest(
+    val file: File,
+    /** For music: 0. For voiceovers: start time in the original (untrimmed) video timeline, ms. */
+    val startMs: Long = 0L,
+    val volume: Float = 1f,
+    val fadeInMs: Long = 0L,
+    val fadeOutMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val loopToTarget: Boolean = false
+)
+
 data class VideoExportRequest(
     val inputFile: File,
     val outputName: String,
@@ -198,8 +211,60 @@ data class VideoExportRequest(
     val trimEndMs: Long,
     val speed: Float,
     val mute: Boolean,
-    val sourceDurationMs: Long
+    val sourceDurationMs: Long,
+    val hasOriginalAudio: Boolean = false,
+    val videoVolume: Float = 1f,
+    val videoFadeInMs: Long = 0L,
+    val videoFadeOutMs: Long = 0L,
+    val music: AudioTrackRequest? = null,
+    val voiceOvers: List<AudioTrackRequest> = emptyList()
 )
+
+@OptIn(UnstableApi::class)
+private class VolumeFadeGainProvider(
+    volume: Float,
+    durationMs: Long,
+    fadeInMs: Long,
+    fadeOutMs: Long
+) : GainProcessor.GainProvider {
+    private val volume = volume.coerceIn(0f, 1f)
+    private val totalUs: Long = durationMs.coerceAtLeast(0L) * 1000L
+    private val fadeInUs: Long = (fadeInMs.coerceAtLeast(0L) * 1000L).coerceAtMost(totalUs)
+    private val fadeOutUs: Long = (fadeOutMs.coerceAtLeast(0L) * 1000L).coerceAtMost(totalUs)
+    private val active = this.volume < 0.999f || fadeInUs > 0L || fadeOutUs > 0L
+
+    override fun getGainFactorAtSamplePosition(samplePosition: Long, sampleRate: Int): Float {
+        if (!active) return 1f
+        val timeUs = if (sampleRate > 0) samplePosition * 1_000_000L / sampleRate else 0L
+        var gain = volume
+        if (fadeInUs > 0L && timeUs < fadeInUs) {
+            gain *= (timeUs.toFloat() / fadeInUs.toFloat()).coerceIn(0f, 1f)
+        }
+        if (fadeOutUs > 0L) {
+            val fadeStart = totalUs - fadeOutUs
+            if (timeUs > fadeStart) {
+                val remaining = (totalUs - timeUs).coerceAtLeast(0L)
+                gain *= (remaining.toFloat() / fadeOutUs.toFloat()).coerceIn(0f, 1f)
+            }
+        }
+        return gain.coerceIn(0f, 1f)
+    }
+
+    override fun isUnityUntil(samplePosition: Long, sampleRate: Int): Long {
+        return if (!active) C.TIME_END_OF_SOURCE else samplePosition + 1L
+    }
+}
+
+@OptIn(UnstableApi::class)
+private fun buildGainProcessor(
+    volume: Float,
+    durationMs: Long,
+    fadeInMs: Long,
+    fadeOutMs: Long
+): AudioProcessor? {
+    if (volume >= 0.999f && fadeInMs <= 0L && fadeOutMs <= 0L) return null
+    return GainProcessor(VolumeFadeGainProvider(volume, durationMs, fadeInMs, fadeOutMs))
+}
 
 data class SlideshowExportRequest(
     val imageUris: List<android.net.Uri>,
@@ -285,27 +350,38 @@ object VideoExporter {
             }
 
             try {
+                val speed = request.speed.coerceIn(0.1f, 8f)
+                val clipStart = request.trimStartMs.coerceAtLeast(0L)
+                val clipEnd = if (request.trimEndMs in 1 until request.sourceDurationMs) {
+                    request.trimEndMs
+                } else {
+                    request.sourceDurationMs
+                }
+                val clipDurationMs = (clipEnd - clipStart).coerceAtLeast(1L)
+                val targetDurationMs = (clipDurationMs / speed).toLong().coerceAtLeast(1L)
+                val hasVideoAudio = request.hasOriginalAudio && !request.mute &&
+                    request.videoVolume > 0.001f
+
                 val baseUri = Uri.fromFile(request.inputFile)
                 val builder = MediaItem.Builder().setUri(baseUri)
                 val clipBuilder = MediaItem.ClippingConfiguration.Builder()
                 var clipped = false
-                if (request.trimStartMs > 0L) {
-                    clipBuilder.setStartPositionMs(request.trimStartMs)
+                if (clipStart > 0L) {
+                    clipBuilder.setStartPositionMs(clipStart)
                     clipped = true
                 }
-                if (request.trimEndMs in 1 until request.sourceDurationMs) {
-                    clipBuilder.setEndPositionMs(request.trimEndMs)
+                if (clipEnd in 1 until request.sourceDurationMs) {
+                    clipBuilder.setEndPositionMs(clipEnd)
                     clipped = true
                 }
                 if (clipped) builder.setClippingConfiguration(clipBuilder.build())
                 val mediaItem = builder.build()
 
-                val speed = request.speed.coerceIn(0.1f, 8f)
                 val overlay = object : CanvasOverlay(true) {
                     override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
                         canvas.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
                         val outputMs = presentationTimeUs / 1000L
-                        val sourceMs = request.trimStartMs + (outputMs * speed).toLong()
+                        val sourceMs = clipStart + (outputMs * speed).toLong()
                         OverlayRenderer.draw(
                             canvas = canvas,
                             w = canvas.width,
@@ -319,12 +395,19 @@ object VideoExporter {
                 }
                 val overlayEffect = OverlayEffect(listOf<TextureOverlay>(overlay))
                 val effectsList = videoEffects(request.filter, request.recolor, overlayEffect)
-                val audioProcessors: List<AudioProcessor> = emptyList()
-                val effects = Effects(audioProcessors, effectsList)
-
+                val videoAudioProcessors = ArrayList<AudioProcessor>()
                 val editedBuilder = EditedMediaItem.Builder(mediaItem)
-                    .setEffects(effects)
-                if (request.mute) editedBuilder.setRemoveAudio(true)
+                if (!hasVideoAudio) {
+                    editedBuilder.setRemoveAudio(true)
+                } else {
+                    buildGainProcessor(
+                        request.videoVolume,
+                        targetDurationMs,
+                        request.videoFadeInMs,
+                        request.videoFadeOutMs
+                    )?.let { videoAudioProcessors.add(it) }
+                }
+                editedBuilder.setEffects(Effects(videoAudioProcessors, effectsList))
                 if (kotlin.math.abs(speed - 1f) > 0.001f) {
                     editedBuilder.setSpeed(object : SpeedProvider {
                         override fun getSpeed(timeUs: Long): Float = speed
@@ -332,6 +415,139 @@ object VideoExporter {
                     })
                 }
                 val edited = editedBuilder.build()
+
+                // Extra audio: uploaded music track and recorded voiceovers are mixed with the
+                // original video audio using a Media3 Composition (multiple audio sequences).
+                val music = request.music?.takeIf {
+                    it.file.exists() && it.file.length() > 0 && it.volume > 0.001f
+                }
+                val voiceTracks = request.voiceOvers.filter {
+                    it.file.exists() && it.file.length() > 0 && it.volume > 0.001f
+                }
+
+                val extraSequences = ArrayList<EditedMediaItemSequence>()
+
+                if (music != null) {
+                    try {
+                        val musicDurationMs = if (music.durationMs > 0L) {
+                            music.durationMs
+                        } else {
+                            MediaUtils.getAudioDurationMs(music.file.absolutePath)
+                        }
+                        if (musicDurationMs > 0L) {
+                            val musicSeq = EditedMediaItemSequence.Builder(
+                                setOf(C.TRACK_TYPE_AUDIO)
+                            )
+                            var remainingMs = targetDurationMs
+                            var pieceIndex = 0
+                            var guard = 0
+                            while (remainingMs > 0L && guard < 1000) {
+                                val pieceMs = minOf(musicDurationMs, remainingMs).coerceAtLeast(1L)
+                                val fadeIn = if (pieceIndex == 0) music.fadeInMs else 0L
+                                val fadeOut = if (pieceMs >= remainingMs) music.fadeOutMs else 0L
+                                val itemBuilder = MediaItem.Builder()
+                                    .setUri(Uri.fromFile(music.file))
+                                if (pieceMs < musicDurationMs) {
+                                    itemBuilder.setClippingConfiguration(
+                                        MediaItem.ClippingConfiguration.Builder()
+                                            .setEndPositionMs(pieceMs)
+                                            .build()
+                                    )
+                                }
+                                val procs = ArrayList<AudioProcessor>()
+                                buildGainProcessor(
+                                    music.volume, pieceMs, fadeIn, fadeOut
+                                )?.let { procs.add(it) }
+                                val emi = EditedMediaItem.Builder(itemBuilder.build())
+                                    .setRemoveVideo(true)
+                                    .setEffects(Effects(procs, emptyList<Effect>()))
+                                    .build()
+                                musicSeq.addItem(emi)
+                                remainingMs -= pieceMs
+                                pieceIndex++
+                                guard++
+                            }
+                            if (guard > 0) extraSequences.add(musicSeq.build())
+                        } else {
+                            Diag.warn(
+                                ErrorCodes.AUDIO_EXPORT,
+                                "VideoExporter",
+                                "Music track '${music.file.name}' has unknown/zero duration; skipped"
+                            )
+                        }
+                    } catch (t: Throwable) {
+                        Diag.error(
+                            ErrorCodes.AUDIO_EXPORT,
+                            "VideoExporter",
+                            "Failed to prepare music sequence",
+                            t
+                        )
+                    }
+                }
+
+                for (voice in voiceTracks) {
+                    try {
+                        val outputStartMs = ((voice.startMs - clipStart).toDouble() / speed)
+                            .toLong().coerceAtLeast(0L)
+                        if (outputStartMs >= targetDurationMs) continue
+                        val voiceDurationMs = if (voice.durationMs > 0L) {
+                            voice.durationMs
+                        } else {
+                            MediaUtils.getAudioDurationMs(voice.file.absolutePath)
+                        }
+                        if (voiceDurationMs <= 0L) continue
+                        val pieceMs = minOf(
+                            voiceDurationMs,
+                            (targetDurationMs - outputStartMs).coerceAtLeast(1L)
+                        )
+                        val seq = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
+                        if (outputStartMs > 0L) seq.addGap(outputStartMs * 1000L)
+                        val itemBuilder = MediaItem.Builder()
+                            .setUri(Uri.fromFile(voice.file))
+                        if (pieceMs < voiceDurationMs) {
+                            itemBuilder.setClippingConfiguration(
+                                MediaItem.ClippingConfiguration.Builder()
+                                    .setEndPositionMs(pieceMs)
+                                    .build()
+                            )
+                        }
+                        val procs = ArrayList<AudioProcessor>()
+                        buildGainProcessor(
+                            voice.volume, pieceMs, voice.fadeInMs, voice.fadeOutMs
+                        )?.let { procs.add(it) }
+                        val emi = EditedMediaItem.Builder(itemBuilder.build())
+                            .setRemoveVideo(true)
+                            .setEffects(Effects(procs, emptyList<Effect>()))
+                            .build()
+                        seq.addItem(emi)
+                        extraSequences.add(seq.build())
+                    } catch (t: Throwable) {
+                        Diag.error(
+                            ErrorCodes.AUDIO_EXPORT,
+                            "VideoExporter",
+                            "Failed to prepare voiceover track ${voice.file.name}",
+                            t
+                        )
+                    }
+                }
+
+                val useComposition = extraSequences.isNotEmpty()
+                val compositionToStart: Composition?
+                if (useComposition) {
+                    val videoTracks = mutableSetOf(C.TRACK_TYPE_VIDEO)
+                    if (hasVideoAudio) videoTracks.add(C.TRACK_TYPE_AUDIO)
+                    val videoSequence = EditedMediaItemSequence.Builder(videoTracks)
+                        .addItem(edited)
+                        .build()
+                    val sequences = ArrayList<EditedMediaItemSequence>(1 + extraSequences.size)
+                    sequences.add(videoSequence)
+                    sequences.addAll(extraSequences)
+                    compositionToStart = Composition.Builder(
+                        sequences[0], *sequences.drop(1).toTypedArray()
+                    ).build()
+                } else {
+                    compositionToStart = null
+                }
 
                 val listener = object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
@@ -380,9 +596,16 @@ object VideoExporter {
                 Diag.info(
                     ErrorCodes.VID_EXPORT,
                     "VideoExporter",
-                    "Starting export: trim=${request.trimStartMs}-${request.trimEndMs}ms speed=$speed mute=${request.mute} overlays=${request.overlays.size}"
+                    "Starting export: trim=$clipStart-$clipEnd ms speed=$speed mute=${request.mute} " +
+                        "hasVideoAudio=${request.hasOriginalAudio} videoVol=${request.videoVolume} " +
+                        "music=${music?.file?.name ?: "none"} voices=${voiceTracks.size} " +
+                        "overlays=${request.overlays.size} targetDurationMs=$targetDurationMs"
                 )
-                transformer.start(edited, outputFile.absolutePath)
+                if (compositionToStart != null) {
+                    transformer.start(compositionToStart, outputFile.absolutePath)
+                } else {
+                    transformer.start(edited, outputFile.absolutePath)
+                }
             } catch (t: Throwable) {
                 fail(t)
             }

@@ -100,3 +100,25 @@ Snappy Edit — change log
   preview (PlayerView + overlay canvas) to CenteredCanvasHost, removing per-screen aspect fitting.
 - Ensures the video canvas and every editor canvas stays centred on all screen sizes/aspect ratios.
 - Version 1.2.1 / versionCode 5; v1.2.0 backup will be retained in Backup folder after release.
+
+2027-01-01  v1.3.0  Video audio mixing, GIF fix, slideshow live preview, centred canvases
+- Fixed exported GIF "broken data stream" failures: GifEncoder LZW code size was increased one
+  dictionary entry too early (nextCode == 1<<codeSize instead of nextCode > 1<<codeSize), corrupting
+  frames once codes grew; validated with an independent GIF decoder.
+- Added live Preview to Photos -> GIF/MP4: Preview button in top bar and "Preview animation" in
+  Export tab renders looping animated frames in-app (transitions, overlays, filters, recolour) with
+  progress and Stop preview controls; added SlideshowRenderer.renderFrameInto and
+  SlideshowExporter.processImages to share the filter/recolour pipeline.
+- Centred canvases everywhere via shared CenteredCanvasHost (photo, crop, slideshow, video).
+- Video audio controls (new Audio tab in Video editor + VideoSettings persistence/profile fields):
+  * Uploaded video audio: mute toggle, volume 0-100%, fade in/out 0-3s.
+  * Music track: upload audio (MP3/M4A/AAC/WAV/OGG/FLAC), internal copy, duration detection, Play/Stop
+    audition, replace/remove, volume 0-100%, fade in/out, loops/trims to exported video length.
+  * Voiceover: microphone recording with RECORD_AUDIO runtime permission (MediaRecorder AAC/M4A),
+    records from current playhead, Stop & save, list of recordings with Play/Stop, Start = playhead,
+    Delete, and global voiceover volume.
+  * VideoExporter now builds a Media3 Composition mixing original video audio, music track and
+    voiceover tracks using GainProcessor with custom VolumeFadeGainProvider (volume + fades),
+    speed/trim-aware timeline mapping, and falls back to the original single-item export when no
+    extra audio is present. New diagnostics codes SE-AUD-8000/8001/8002 and catalog entries.
+- Version 1.3.0 / versionCode 6.

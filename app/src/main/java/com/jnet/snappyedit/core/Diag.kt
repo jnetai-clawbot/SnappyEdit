@@ -38,6 +38,10 @@ object ErrorCodes {
 
     const val STORE_SAVE = "SE-IO-6000"
 
+    const val AUDIO_RECORD = "SE-AUD-8000"
+    const val AUDIO_LOAD = "SE-AUD-8001"
+    const val AUDIO_EXPORT = "SE-AUD-8002"
+
     const val UI_ACTION = "SE-UI-7000"
 }
 

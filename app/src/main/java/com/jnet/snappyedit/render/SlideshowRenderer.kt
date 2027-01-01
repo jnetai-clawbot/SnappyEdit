@@ -64,9 +64,15 @@ class SlideshowRenderer(
 
     fun renderFrame(timeMs: Long): Bitmap {
         val frame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        renderFrameInto(frame, timeMs)
+        return frame
+    }
+
+    /** Renders one slideshow frame into an existing mutable bitmap (used by live preview). */
+    fun renderFrameInto(frame: Bitmap, timeMs: Long) {
         val canvas = Canvas(frame)
         canvas.drawColor(Color.BLACK)
-        if (images.isEmpty()) return frame
+        if (images.isEmpty()) return
         val slideDuration = settings.slideDurationMs.coerceAtLeast(1L)
         val slide = (timeMs / slideDuration).toInt().coerceIn(0, images.size - 1)
         val localMs = timeMs - slide * slideDuration
@@ -118,7 +124,6 @@ class SlideshowRenderer(
             filter = filter,
             drawVignette = true
         )
-        return frame
     }
 
     companion object {
@@ -166,6 +171,38 @@ object SlideshowExporter {
         } else {
             Result.success(list)
         }
+    }
+
+    /** Applies the full photo filter pipeline + recolour to loaded slideshow frames. */
+    suspend fun processImages(
+        loaded: List<Bitmap>,
+        filter: FilterSettings,
+        recolor: com.jnet.snappyedit.model.RecolorSettings
+    ): List<Bitmap> = withContext(Dispatchers.Default) {
+        val processed = ArrayList<Bitmap>(loaded.size)
+        for (bmp in loaded) {
+            try {
+                var cur: Bitmap = bmp
+                val proc = ImageEffects.processImage(cur, filter)
+                if (proc !== cur) cur = proc
+                val rec = ImageEffects.applyRecolor(cur, recolor)
+                if (rec !== cur) {
+                    if (cur !== bmp) cur.recycle()
+                    cur = rec
+                }
+                if (cur !== bmp) bmp.recycle()
+                processed.add(cur)
+            } catch (t: Throwable) {
+                Diag.warn(
+                    ErrorCodes.GIF_LOAD,
+                    "SlideshowExporter",
+                    "Filter prep failed for one image; using original",
+                    t
+                )
+                processed.add(bmp)
+            }
+        }
+        processed
     }
 
     suspend fun exportGif(

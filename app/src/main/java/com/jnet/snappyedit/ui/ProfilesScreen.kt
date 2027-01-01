@@ -109,7 +109,7 @@ fun ProfilesScreen(onBack: () -> Unit) {
                     )
                     SettingLine(
                         "Video",
-                        "Speed ${current.video.speed}x, ${if (current.video.mute) "audio muted" else "audio kept"}"
+                        "Speed ${current.video.speed}x, ${if (current.video.mute) "video audio muted" else "video audio ${(current.video.videoVolume * 100).toInt()}%"} (fade in ${current.video.videoFadeInMs}ms / out ${current.video.videoFadeOutMs}ms), music ${(current.video.musicVolume * 100).toInt()}% (fade ${current.video.musicFadeInMs}/${current.video.musicFadeOutMs}ms), voiceover ${(current.video.voiceVolume * 100).toInt()}%"
                     )
                 }
                 Spacer(modifier = Modifier.height(12.dp))

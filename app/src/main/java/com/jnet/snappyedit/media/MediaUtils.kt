@@ -25,7 +25,8 @@ data class VideoInfo(
     val durationMs: Long,
     val width: Int,
     val height: Int,
-    val rotation: Int
+    val rotation: Int,
+    val hasAudio: Boolean = false
 )
 
 object MediaUtils {
@@ -114,6 +115,8 @@ object MediaUtils {
                 ?.toIntOrNull() ?: 0
             val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
                 ?.toIntOrNull() ?: 0
+            val hasAudio = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)
+                ?.equals("yes", ignoreCase = true) == true
             if (duration <= 0 || width <= 0 || height <= 0) {
                 throw IOException("Video metadata incomplete (duration=$duration, ${width}x$height)")
             }
@@ -122,7 +125,8 @@ object MediaUtils {
                 durationMs = duration,
                 width = if (swap) height else width,
                 height = if (swap) width else height,
-                rotation = rotation
+                rotation = rotation,
+                hasAudio = hasAudio
             )
         } finally {
             try {
@@ -298,6 +302,64 @@ object MediaUtils {
         } catch (t: Throwable) {
             Diag.error(ErrorCodes.UI_ACTION, "MediaUtils", "Unable to share exported file", t)
         }
+    }
+
+    fun getAudioDurationMs(context: Context, uri: Uri): Long {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, uri)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L
+        } catch (t: Throwable) {
+            Diag.warn(ErrorCodes.AUDIO_LOAD, "MediaUtils", "Unable to read audio duration for $uri", t)
+            0L
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    fun getAudioDurationMs(path: String): Long {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(path)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L
+        } catch (t: Throwable) {
+            Diag.warn(ErrorCodes.AUDIO_LOAD, "MediaUtils", "Unable to read audio duration for $path", t)
+            0L
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    fun copyAudioToInternal(context: Context, uri: Uri): File {
+        val mime = try {
+            context.contentResolver.getType(uri) ?: ""
+        } catch (_: Throwable) {
+            ""
+        }
+        val ext = when {
+            mime.contains("mpeg", true) || mime.contains("mp3", true) -> "mp3"
+            mime.contains("wav", true) || mime.contains("wave", true) -> "wav"
+            mime.contains("ogg", true) -> "ogg"
+            mime.contains("flac", true) -> "flac"
+            mime.contains("mp4", true) || mime.contains("m4a", true) || mime.contains("aac", true) -> "m4a"
+            else -> "m4a"
+        }
+        val dir = File(context.filesDir, "audio")
+        if (!dir.exists()) dir.mkdirs()
+        val file = File(dir, SettingsStore.newId("music") + "." + ext)
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            file.outputStream().use { output -> input.copyTo(output) }
+        } ?: throw IOException("Unable to open selected audio URI: $uri")
+        Diag.info(ErrorCodes.AUDIO_LOAD, "MediaUtils", "Copied music track to ${file.name}")
+        return file
     }
 
     fun formatTimeMs(ms: Long): String {

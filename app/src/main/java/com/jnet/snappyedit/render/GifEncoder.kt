@@ -168,7 +168,7 @@ class GifEncoder(
                 if (nextCode < 4096) {
                     dictionary[key] = nextCode
                     nextCode++
-                    if (nextCode == (1 shl codeSize) && codeSize < 12) {
+                    if (nextCode > (1 shl codeSize) && codeSize < 12) {
                         codeSize++
                     }
                 } else {

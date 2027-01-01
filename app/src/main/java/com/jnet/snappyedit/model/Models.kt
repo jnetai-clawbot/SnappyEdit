@@ -509,11 +509,25 @@ object FitMode {
 
 data class VideoSettings(
     val speed: Float = 1f,
-    val mute: Boolean = false
+    val mute: Boolean = false,
+    val videoVolume: Float = 1f,
+    val musicVolume: Float = 0.8f,
+    val voiceVolume: Float = 1f,
+    val videoFadeInMs: Long = 0L,
+    val videoFadeOutMs: Long = 0L,
+    val musicFadeInMs: Long = 300L,
+    val musicFadeOutMs: Long = 500L
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("speed", speed.toDouble())
         put("mute", mute)
+        put("videoVolume", videoVolume.toDouble())
+        put("musicVolume", musicVolume.toDouble())
+        put("voiceVolume", voiceVolume.toDouble())
+        put("videoFadeInMs", videoFadeInMs)
+        put("videoFadeOutMs", videoFadeOutMs)
+        put("musicFadeInMs", musicFadeInMs)
+        put("musicFadeOutMs", musicFadeOutMs)
     }
 
     companion object {
@@ -521,11 +535,26 @@ data class VideoSettings(
             if (obj == null) return VideoSettings()
             return VideoSettings(
                 speed = obj.optDouble("speed", 1.0).toFloat().coerceIn(0.1f, 8f),
-                mute = obj.optBoolean("mute", false)
+                mute = obj.optBoolean("mute", false),
+                videoVolume = obj.optDouble("videoVolume", 1.0).toFloat().coerceIn(0f, 1f),
+                musicVolume = obj.optDouble("musicVolume", 0.8).toFloat().coerceIn(0f, 1f),
+                voiceVolume = obj.optDouble("voiceVolume", 1.0).toFloat().coerceIn(0f, 1f),
+                videoFadeInMs = obj.optLong("videoFadeInMs", 0L).coerceIn(0L, 10_000L),
+                videoFadeOutMs = obj.optLong("videoFadeOutMs", 0L).coerceIn(0L, 10_000L),
+                musicFadeInMs = obj.optLong("musicFadeInMs", 300L).coerceIn(0L, 10_000L),
+                musicFadeOutMs = obj.optLong("musicFadeOutMs", 500L).coerceIn(0L, 10_000L)
             )
         }
     }
 }
+
+data class VoiceOverClip(
+    val id: String,
+    val path: String,
+    val startMs: Long,
+    val durationMs: Long,
+    val label: String = "Voiceover"
+)
 
 data class Profile(
     val name: String,

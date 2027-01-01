@@ -60,6 +60,9 @@ private val ERROR_CATALOG = listOf(
     ErrorCodes.PREF_SAVE to "Settings/profile save failure",
     ErrorCodes.UPDATE_CHECK to "GitHub update check failure (falls back to browser)",
     ErrorCodes.STORE_SAVE to "MediaStore / Downloads save failure",
+    ErrorCodes.AUDIO_RECORD to "Voiceover recording failure (MediaRecorder / permission)",
+    ErrorCodes.AUDIO_LOAD to "Music track / audio preview load failure",
+    ErrorCodes.AUDIO_EXPORT to "Audio mixing / music / voiceover export preparation failure",
     ErrorCodes.UI_ACTION to "Generic UI action / share / intent failure"
 )
 

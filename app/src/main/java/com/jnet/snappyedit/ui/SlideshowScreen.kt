@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,6 +32,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -48,6 +51,7 @@ import com.jnet.snappyedit.model.SlideshowSettings
 import com.jnet.snappyedit.model.Transition
 import com.jnet.snappyedit.render.ImageEffects
 import com.jnet.snappyedit.render.SlideshowExporter
+import com.jnet.snappyedit.render.SlideshowRenderer
 import com.jnet.snappyedit.render.VideoExporter
 import com.jnet.snappyedit.render.SlideshowExportRequest
 import com.jnet.snappyedit.ui.theme.AccentCyan
@@ -56,6 +60,7 @@ import com.jnet.snappyedit.ui.theme.AppBackground
 import com.jnet.snappyedit.ui.theme.AppSurface
 import com.jnet.snappyedit.ui.theme.TextPrimary
 import com.jnet.snappyedit.ui.theme.TextSecondary
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -86,6 +91,10 @@ fun SlideshowScreen(uris: List<Uri>, onBack: () -> Unit) {
     var resultMime by remember { mutableStateOf("image/gif") }
     var showTargetColors by remember { mutableStateOf(false) }
     var showReplaceColors by remember { mutableStateOf(false) }
+    var previewPlaying by remember { mutableStateOf(false) }
+    var previewBusy by remember { mutableStateOf(false) }
+    var previewFrame by remember { mutableStateOf<Bitmap?>(null) }
+    var previewProgress by remember { mutableStateOf(0f) }
 
     val totalDurationMs = (settings.slideDurationMs * uris.size).coerceAtLeast(1L)
 
@@ -138,6 +147,52 @@ fun SlideshowScreen(uris: List<Uri>, onBack: () -> Unit) {
             }
         }
         if (isActive && preview != null) recoloredPoster = preview
+    }
+
+    LaunchedEffect(previewPlaying, settings, filter, recolor, overlays.toList(), uris) {
+        if (!previewPlaying) return@LaunchedEffect
+        previewBusy = true
+        previewProgress = 0f
+        try {
+            val previewMax = settings.maxSize.coerceIn(240, 480)
+            val loaded = withContext(Dispatchers.IO) {
+                SlideshowExporter.loadImages(context, uris, previewMax).getOrThrow()
+            }
+            val processed = SlideshowExporter.processImages(loaded, filter, recolor)
+            val (pw, ph) = SlideshowRenderer.canvasSize(processed, previewMax)
+            val renderer = SlideshowRenderer(
+                images = processed,
+                settings = settings,
+                filter = FilterSettings(vignette = filter.vignette),
+                overlays = overlays.toList(),
+                width = pw,
+                height = ph
+            )
+            val frameA = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
+            val frameB = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
+            previewBusy = false
+            val fps = settings.fps.coerceIn(4, 24)
+            val frameDelay = (1000L / fps).coerceAtLeast(30L)
+            val start = System.currentTimeMillis()
+            val total = renderer.totalDurationMs.coerceAtLeast(1L)
+            var toggle = false
+            while (isActive) {
+                val elapsed = (System.currentTimeMillis() - start) % total
+                val frame = if (toggle) frameA else frameB
+                withContext(Dispatchers.Default) { renderer.renderFrameInto(frame, elapsed) }
+                previewFrame = frame
+                toggle = !toggle
+                previewProgress = elapsed.toFloat() / total.toFloat()
+                delay(frameDelay)
+            }
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            Diag.error(ErrorCodes.GIF_ENCODE, "Slideshow", "Slideshow preview failed", t)
+            errorMessage = "Preview failed (${ErrorCodes.GIF_ENCODE}): ${t.message ?: t.javaClass.simpleName}"
+            previewPlaying = false
+            previewBusy = false
+        }
     }
 
     fun persistTemplate(item: OverlayItem) {
@@ -231,30 +286,8 @@ fun SlideshowScreen(uris: List<Uri>, onBack: () -> Unit) {
                 val outcome = withContext(Dispatchers.IO) {
                     val loaded = SlideshowExporter.loadImages(context, uris, settings.maxSize)
                         .getOrThrow()
-                    val processed = ArrayList<Bitmap>(loaded.size)
+                    val processed = SlideshowExporter.processImages(loaded, filter, recolor)
                     val effectiveFilter = FilterSettings(vignette = filter.vignette)
-                    for (bmp in loaded) {
-                        try {
-                            var cur: Bitmap = bmp
-                            val proc = ImageEffects.processImage(cur, filter)
-                            if (proc !== cur) cur = proc
-                            val rec = ImageEffects.applyRecolor(cur, recolor)
-                            if (rec !== cur) {
-                                if (cur !== bmp) cur.recycle()
-                                cur = rec
-                            }
-                            if (cur !== bmp) bmp.recycle()
-                            processed.add(cur)
-                        } catch (t: Throwable) {
-                            Diag.warn(
-                                ErrorCodes.GIF_LOAD,
-                                "Slideshow",
-                                "Filter prep failed for one image; using original",
-                                t
-                            )
-                            processed.add(bmp)
-                        }
-                    }
                     val name = MediaUtils.timestampName("SnappyEdit", "gif")
                     val file = try {
                         SlideshowExporter.exportGif(
@@ -342,7 +375,22 @@ fun SlideshowScreen(uris: List<Uri>, onBack: () -> Unit) {
             title = "Photos → GIF / MP4",
             subtitle = "${uris.size} photos • ${settings.fps} fps • ${settings.transition} transition",
             onBack = onBack
-        )
+        ) {
+            ActionButton(
+                text = if (previewPlaying) "Stop" else "Preview",
+                primary = !previewPlaying,
+                enabled = uris.isNotEmpty() && busyTitle == null,
+                onClick = {
+                    if (previewPlaying) {
+                        previewPlaying = false
+                        previewBusy = false
+                        previewFrame = null
+                    } else {
+                        previewPlaying = true
+                    }
+                }
+            )
+        }
 
         Box(
             modifier = Modifier
@@ -360,31 +408,90 @@ fun SlideshowScreen(uris: List<Uri>, onBack: () -> Unit) {
                 }
             } else if (bmp != null) {
                 val aspect = bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f)
-                CenteredCanvasHost(
-                    aspectRatio = aspect,
-                    modifier = Modifier.fillMaxSize()
-                ) { canvasModifier ->
-                    val displayFilter = FilterSettings(vignette = filter.vignette)
-                    val displayBitmap = recoloredPoster ?: bmp
-                    OverlayCanvas(
-                        bitmap = displayBitmap,
-                        items = overlays,
-                        selectedId = selectedId,
-                        filter = displayFilter,
-                        timeMs = null,
+                if (previewPlaying) {
+                    val frame = previewFrame
+                    if (previewBusy || frame == null) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(color = AccentPink)
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(text = "Preparing live preview…", color = TextSecondary, fontSize = 12.sp)
+                        }
+                    } else {
+                        val frameAspect = frame.width.toFloat() / frame.height.toFloat().coerceAtLeast(1f)
+                        CenteredCanvasHost(
+                            aspectRatio = frameAspect,
+                            modifier = Modifier.fillMaxSize()
+                        ) { canvasModifier ->
+                            Canvas(modifier = canvasModifier) {
+                                drawIntoCanvas { canvas ->
+                                    val paint = android.graphics.Paint(
+                                        android.graphics.Paint.FILTER_BITMAP_FLAG
+                                    )
+                                    canvas.nativeCanvas.drawBitmap(
+                                        frame,
+                                        null,
+                                        android.graphics.RectF(
+                                            0f, 0f, size.width, size.height
+                                        ),
+                                        paint
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    CenteredCanvasHost(
                         aspectRatio = aspect,
-                        modifier = canvasModifier,
-                        resetViewKey = "slideshow-poster",
-                        onSelect = { id ->
-                            selectedId = id
-                            if (id != null) tab = SS_TAB_EDIT
-                        },
-                        onAutoSelect = { item -> selectedId = item.id },
-                        onUpdate = { updateOverlay(it) }
-                    )
+                        modifier = Modifier.fillMaxSize()
+                    ) { canvasModifier ->
+                        val displayFilter = FilterSettings(vignette = filter.vignette)
+                        val displayBitmap = recoloredPoster ?: bmp
+                        OverlayCanvas(
+                            bitmap = displayBitmap,
+                            items = overlays,
+                            selectedId = selectedId,
+                            filter = displayFilter,
+                            timeMs = null,
+                            aspectRatio = aspect,
+                            modifier = canvasModifier,
+                            resetViewKey = "slideshow-poster",
+                            onSelect = { id ->
+                                selectedId = id
+                                if (id != null) tab = SS_TAB_EDIT
+                            },
+                            onAutoSelect = { item -> selectedId = item.id },
+                            onUpdate = { updateOverlay(it) }
+                        )
+                    }
                 }
             } else {
                 Text(text = "No preview available", color = TextSecondary, fontSize = 13.sp)
+            }
+            if (previewPlaying) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(AppSurface.copy(alpha = 0.9f))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (previewBusy) "Loading preview…" else "Live preview • ${(previewProgress.coerceIn(0f, 1f) * 100).toInt()}%",
+                        color = TextPrimary,
+                        fontSize = 11.sp
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    ActionButton(
+                        text = "Stop preview",
+                        onClick = {
+                            previewPlaying = false
+                            previewBusy = false
+                            previewFrame = null
+                        }
+                    )
+                }
             }
         }
 
@@ -556,10 +663,26 @@ fun SlideshowScreen(uris: List<Uri>, onBack: () -> Unit) {
                                 fontSize = 12.sp
                             )
                             Spacer(modifier = Modifier.height(10.dp))
+                            ActionButton(
+                                text = if (previewPlaying) "Stop preview" else "Preview animation",
+                                primary = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = busyTitle == null && uris.isNotEmpty(),
+                                onClick = {
+                                    if (previewPlaying) {
+                                        previewPlaying = false
+                                        previewBusy = false
+                                        previewFrame = null
+                                    } else {
+                                        previewPlaying = true
+                                    }
+                                }
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
                             RowButtons(
                                 leftText = "Create GIF",
                                 rightText = "Create MP4",
-                                enabled = busyTitle == null && uris.isNotEmpty(),
+                                enabled = busyTitle == null && uris.isNotEmpty() && !previewPlaying,
                                 onLeft = { exportGif() },
                                 onRight = { exportMp4() }
                             )

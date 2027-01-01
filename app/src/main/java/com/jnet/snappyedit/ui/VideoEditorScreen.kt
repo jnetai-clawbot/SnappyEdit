@@ -1,7 +1,12 @@
 package com.jnet.snappyedit.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.media.MediaPlayer
+import android.media.MediaRecorder
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
@@ -62,6 +67,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -79,6 +85,8 @@ import com.jnet.snappyedit.model.OverlayItem
 import com.jnet.snappyedit.model.OverlayKind
 import com.jnet.snappyedit.model.RecolorSettings
 import com.jnet.snappyedit.model.VideoSettings
+import com.jnet.snappyedit.model.VoiceOverClip
+import com.jnet.snappyedit.render.AudioTrackRequest
 import com.jnet.snappyedit.render.OverlayRenderer
 import com.jnet.snappyedit.render.VideoExportRequest
 import com.jnet.snappyedit.render.VideoExporter
@@ -96,6 +104,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -118,6 +129,23 @@ fun VideoEditorScreen(uri: Uri, onBack: () -> Unit) {
     val savedVideo = remember { SettingsStore.loadVideo() }
     var speed by remember { mutableStateOf(savedVideo.speed) }
     var mute by remember { mutableStateOf(savedVideo.mute) }
+    var videoVolume by remember { mutableStateOf(savedVideo.videoVolume) }
+    var musicVolume by remember { mutableStateOf(savedVideo.musicVolume) }
+    var voiceVolume by remember { mutableStateOf(savedVideo.voiceVolume) }
+    var videoFadeInMs by remember { mutableStateOf(savedVideo.videoFadeInMs) }
+    var videoFadeOutMs by remember { mutableStateOf(savedVideo.videoFadeOutMs) }
+    var musicFadeInMs by remember { mutableStateOf(savedVideo.musicFadeInMs) }
+    var musicFadeOutMs by remember { mutableStateOf(savedVideo.musicFadeOutMs) }
+    var musicFile by remember { mutableStateOf<File?>(null) }
+    var musicName by remember { mutableStateOf("") }
+    var musicDurationMs by remember { mutableStateOf(0L) }
+    val voiceClips = remember { mutableStateListOf<VoiceOverClip>() }
+    var isRecording by remember { mutableStateOf(false) }
+    var recordingStartMs by remember { mutableStateOf(0L) }
+    var recordingFile by remember { mutableStateOf<File?>(null) }
+    var mediaRecorder by remember { mutableStateOf<MediaRecorder?>(null) }
+    var audioPreviewPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    var playingAudioPath by remember { mutableStateOf<String?>(null) }
     val overlays = remember { mutableStateListOf<OverlayItem>() }
     var selectedId by remember { mutableStateOf<String?>(null) }
     var tab by remember { mutableStateOf(VID_TAB_ADD) }
@@ -134,13 +162,47 @@ fun VideoEditorScreen(uri: Uri, onBack: () -> Unit) {
 
     LaunchedEffect(filter) { SettingsStore.saveFilter(filter) }
     LaunchedEffect(recolor) { SettingsStore.saveRecolor(recolor) }
-    LaunchedEffect(speed, mute) {
-        SettingsStore.saveVideo(VideoSettings(speed = speed, mute = mute))
+    LaunchedEffect(
+        speed, mute, videoVolume, musicVolume, voiceVolume,
+        videoFadeInMs, videoFadeOutMs, musicFadeInMs, musicFadeOutMs
+    ) {
+        SettingsStore.saveVideo(
+            VideoSettings(
+                speed = speed,
+                mute = mute,
+                videoVolume = videoVolume,
+                musicVolume = musicVolume,
+                voiceVolume = voiceVolume,
+                videoFadeInMs = videoFadeInMs,
+                videoFadeOutMs = videoFadeOutMs,
+                musicFadeInMs = musicFadeInMs,
+                musicFadeOutMs = musicFadeOutMs
+            )
+        )
         try {
-            exo.volume = if (mute) 0f else 1f
-            exo.setPlaybackParameters(androidx.media3.common.PlaybackParameters(speed.coerceIn(0.1f, 8f)))
+            exo.volume = if (mute) 0f else videoVolume.coerceIn(0f, 1f)
+            exo.setPlaybackParameters(
+                androidx.media3.common.PlaybackParameters(speed.coerceIn(0.1f, 8f))
+            )
         } catch (t: Throwable) {
             Diag.warn(ErrorCodes.VID_PLAYBACK, "VideoEditor", "Unable to apply preview speed/volume", t)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            try {
+                mediaRecorder?.stop()
+            } catch (_: Throwable) {
+            }
+            try {
+                mediaRecorder?.release()
+            } catch (_: Throwable) {
+            }
+            try {
+                audioPreviewPlayer?.release()
+            } catch (_: Throwable) {
+            }
         }
     }
 
@@ -336,6 +398,205 @@ fun VideoEditorScreen(uri: Uri, onBack: () -> Unit) {
         }
     }
 
+    fun stopAudioPreview() {
+        try {
+            audioPreviewPlayer?.release()
+        } catch (_: Throwable) {
+        }
+        audioPreviewPlayer = null
+        playingAudioPath = null
+    }
+
+    fun toggleAudioPreview(path: String) {
+        if (playingAudioPath == path) {
+            stopAudioPreview()
+            return
+        }
+        stopAudioPreview()
+        try {
+            val mp = MediaPlayer()
+            mp.setDataSource(path)
+            mp.setOnCompletionListener {
+                try {
+                    it.release()
+                } catch (_: Throwable) {
+                }
+                audioPreviewPlayer = null
+                playingAudioPath = null
+            }
+            mp.setOnErrorListener { _, _, _ ->
+                stopAudioPreview()
+                true
+            }
+            mp.prepare()
+            mp.start()
+            audioPreviewPlayer = mp
+            playingAudioPath = path
+        } catch (t: Throwable) {
+            Diag.error(ErrorCodes.AUDIO_LOAD, "VideoEditor", "Unable to preview audio $path", t)
+            errorMessage = "Could not play that audio (${ErrorCodes.AUDIO_LOAD}): ${t.message ?: t.javaClass.simpleName}"
+        }
+    }
+
+    fun startRecordingInternal() {
+        if (isRecording) return
+        var recorder: MediaRecorder? = null
+        try {
+            val dir = File(context.filesDir, "voice")
+            if (!dir.exists()) dir.mkdirs()
+            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val file = File(dir, "voice_${stamp}.m4a")
+            val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                MediaRecorder(context)
+            } else {
+                @Suppress("DEPRECATION")
+                MediaRecorder()
+            }
+            recorder = rec
+            rec.setAudioSource(MediaRecorder.AudioSource.MIC)
+            rec.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            rec.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            rec.setAudioEncodingBitRate(128000)
+            rec.setAudioSamplingRate(44100)
+            rec.setOutputFile(file.absolutePath)
+            rec.prepare()
+            rec.start()
+            mediaRecorder = rec
+            recordingFile = file
+            recordingStartMs = currentMs.coerceAtLeast(0L)
+            isRecording = true
+            try {
+                exo.pause()
+            } catch (_: Throwable) {
+            }
+            Diag.info(
+                ErrorCodes.AUDIO_RECORD,
+                "VideoEditor",
+                "Voiceover recording started at ${recordingStartMs}ms -> ${file.name}"
+            )
+        } catch (t: Throwable) {
+            Diag.error(ErrorCodes.AUDIO_RECORD, "VideoEditor", "Unable to start voice recording", t)
+            errorMessage = "Could not start voice recording (${ErrorCodes.AUDIO_RECORD}): ${t.message ?: t.javaClass.simpleName}"
+            try {
+                recorder?.release()
+            } catch (_: Throwable) {
+            }
+            mediaRecorder = null
+            recordingFile = null
+            isRecording = false
+        }
+    }
+
+    fun stopRecordingAndSave() {
+        val recorder = mediaRecorder
+        val file = recordingFile
+        val startMs = recordingStartMs
+        mediaRecorder = null
+        recordingFile = null
+        isRecording = false
+        var stopFailed = false
+        try {
+            recorder?.stop()
+        } catch (t: Throwable) {
+            stopFailed = true
+            Diag.error(ErrorCodes.AUDIO_RECORD, "VideoEditor", "Recorder stop failed", t)
+        }
+        try {
+            recorder?.release()
+        } catch (_: Throwable) {
+        }
+        if (stopFailed || file == null || !file.exists() || file.length() <= 0L) {
+            errorMessage = "Voice recording failed or was too short (${ErrorCodes.AUDIO_RECORD})."
+            try {
+                file?.delete()
+            } catch (_: Throwable) {
+            }
+            return
+        }
+        val duration = MediaUtils.getAudioDurationMs(file.absolutePath)
+        if (duration <= 0L) {
+            errorMessage = "Recorded voiceover was empty (${ErrorCodes.AUDIO_RECORD})."
+            file.delete()
+            return
+        }
+        val clip = VoiceOverClip(
+            id = SettingsStore.newId("voice"),
+            path = file.absolutePath,
+            startMs = startMs,
+            durationMs = duration,
+            label = "Voiceover ${voiceClips.size + 1}"
+        )
+        voiceClips.add(clip)
+        Diag.info(
+            ErrorCodes.AUDIO_RECORD,
+            "VideoEditor",
+            "Saved voiceover ${file.name} start=${startMs}ms duration=${duration}ms"
+        )
+    }
+
+    val recordPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startRecordingInternal()
+        } else {
+            Diag.warn(
+                ErrorCodes.AUDIO_RECORD,
+                "VideoEditor",
+                "RECORD_AUDIO permission denied"
+            )
+            errorMessage = "Microphone permission is required to record a voiceover (${ErrorCodes.AUDIO_RECORD})."
+        }
+    }
+
+    fun requestOrStartRecording() {
+        val granted = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            startRecordingInternal()
+        } else {
+            recordPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    val musicPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { picked ->
+        if (picked == null) {
+            Diag.warn(ErrorCodes.AUDIO_LOAD, "VideoEditor", "Music picker cancelled")
+        } else {
+            scope.launch {
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        val file = MediaUtils.copyAudioToInternal(context, picked)
+                        val duration = MediaUtils.getAudioDurationMs(file.absolutePath)
+                        file to duration
+                    }
+                    val file = result.first
+                    val duration = result.second
+                    if (duration <= 0L) {
+                        file.delete()
+                        errorMessage = "Could not read that audio file (${ErrorCodes.AUDIO_LOAD}). Try MP3, M4A/AAC, WAV, OGG or FLAC."
+                    } else {
+                        stopAudioPreview()
+                        musicFile = file
+                        musicName = file.name
+                        musicDurationMs = duration
+                        Diag.info(
+                            ErrorCodes.AUDIO_LOAD,
+                            "VideoEditor",
+                            "Music track ready: ${file.name} (${duration}ms)"
+                        )
+                    }
+                } catch (t: Throwable) {
+                    Diag.error(ErrorCodes.AUDIO_LOAD, "VideoEditor", "Unable to import music track", t)
+                    errorMessage = "Could not import that music track (${ErrorCodes.AUDIO_LOAD}): ${t.message ?: t.javaClass.simpleName}"
+                }
+            }
+        }
+    }
+
     fun exportVideo() {
         val info = videoInfo
         val file = inputFile
@@ -347,8 +608,36 @@ fun VideoEditorScreen(uri: Uri, onBack: () -> Unit) {
             errorMessage = "Trim range is empty. Set the trim end after the trim start (${ErrorCodes.VID_EXPORT})."
             return
         }
+        stopAudioPreview()
+        val musicRequest = musicFile?.takeIf { it.exists() && it.length() > 0 }?.let { file ->
+            AudioTrackRequest(
+                file = file,
+                startMs = 0L,
+                volume = musicVolume,
+                fadeInMs = musicFadeInMs,
+                fadeOutMs = musicFadeOutMs,
+                durationMs = musicDurationMs,
+                loopToTarget = true
+            )
+        }
+        val voiceRequests = voiceClips.map { clip ->
+            AudioTrackRequest(
+                file = File(clip.path),
+                startMs = clip.startMs,
+                volume = voiceVolume,
+                fadeInMs = 0L,
+                fadeOutMs = 0L,
+                durationMs = clip.durationMs,
+                loopToTarget = false
+            )
+        }
         busyTitle = "Exporting video"
-        busyMessage = "Applying overlays, speed ${speed}x, filters and trim, then encoding MP4…"
+        busyMessage = buildString {
+            append("Applying overlays, speed ${speed}x, filters, trim")
+            if (musicRequest != null) append(", music")
+            if (voiceRequests.isNotEmpty()) append(", ${voiceRequests.size} voiceover(s)")
+            append(", then encoding MP4…")
+        }
         busyProgress = 0f
         scope.launch {
             try {
@@ -364,7 +653,13 @@ fun VideoEditorScreen(uri: Uri, onBack: () -> Unit) {
                         trimEndMs = trimEndMs,
                         speed = speed,
                         mute = mute,
-                        sourceDurationMs = info.durationMs
+                        sourceDurationMs = info.durationMs,
+                        hasOriginalAudio = info.hasAudio,
+                        videoVolume = videoVolume,
+                        videoFadeInMs = videoFadeInMs,
+                        videoFadeOutMs = videoFadeOutMs,
+                        music = musicRequest,
+                        voiceOvers = voiceRequests
                     )
                     val exported = VideoExporter.exportVideo(
                         context = context,
@@ -529,6 +824,7 @@ fun VideoEditorScreen(uri: Uri, onBack: () -> Unit) {
                     VID_TAB_EDIT to "Edit",
                     VID_TAB_TIMELINE to "Timeline",
                     VID_TAB_FILTERS to "Filters",
+                    VID_TAB_AUDIO to "Audio",
                     VID_TAB_SPEED to "Speed"
                 ),
                 selected = tab,
@@ -701,6 +997,224 @@ fun VideoEditorScreen(uri: Uri, onBack: () -> Unit) {
                                 color = TextSecondary,
                                 fontSize = 11.sp
                             )
+                            Spacer(modifier = Modifier.height(20.dp))
+                        }
+                    }
+                    VID_TAB_AUDIO -> {
+                        Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                            SectionLabel("Uploaded video audio")
+                            Spacer(modifier = Modifier.height(6.dp))
+                            ToggleRow(
+                                label = "Mute original video audio",
+                                checked = mute,
+                                onCheckedChange = { mute = it }
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = if (videoInfo?.hasAudio == true) "The uploaded video has an audio track. Volume and fades apply to it on export." else "The uploaded video appears to have no audio track.",
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+                            LabeledSlider(
+                                label = "Video audio volume",
+                                value = videoVolume,
+                                valueRange = 0f..1f,
+                                onValueChange = { videoVolume = it },
+                                valueText = "${(videoVolume * 100).roundToInt()}%"
+                            )
+                            LabeledSlider(
+                                label = "Video audio fade in",
+                                value = videoFadeInMs.toFloat(),
+                                valueRange = 0f..3000f,
+                                onValueChange = { videoFadeInMs = it.toLong() },
+                                valueText = "${videoFadeInMs} ms"
+                            )
+                            LabeledSlider(
+                                label = "Video audio fade out",
+                                value = videoFadeOutMs.toFloat(),
+                                valueRange = 0f..3000f,
+                                onValueChange = { videoFadeOutMs = it.toLong() },
+                                valueText = "${videoFadeOutMs} ms"
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            SectionLabel("Music track")
+                            Spacer(modifier = Modifier.height(6.dp))
+                            val currentMusic = musicFile
+                            if (currentMusic == null) {
+                                Text(
+                                    text = "No music track added. Upload an MP3, M4A/AAC, WAV, OGG or FLAC file to loop/mix under the video (trimmed to the exported video duration).",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            } else {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(AppCard)
+                                        .padding(10.dp)
+                                ) {
+                                    Text(
+                                        text = "$musicName • ${MediaUtils.formatTimeMs(musicDurationMs)}",
+                                        color = TextPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        ActionButton(
+                                            text = if (playingAudioPath == currentMusic.absolutePath) "Stop" else "Play",
+                                            onClick = { toggleAudioPreview(currentMusic.absolutePath) }
+                                        )
+                                        ActionButton(
+                                            text = "Remove music",
+                                            onClick = {
+                                                if (playingAudioPath == currentMusic.absolutePath) stopAudioPreview()
+                                                musicFile = null
+                                                musicName = ""
+                                                musicDurationMs = 0L
+                                                try {
+                                                    currentMusic.delete()
+                                                } catch (_: Throwable) {
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            ActionButton(
+                                text = if (musicFile == null) "Upload music track" else "Replace music track",
+                                primary = musicFile == null,
+                                onClick = { musicPicker.launch("audio/*") }
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            LabeledSlider(
+                                label = "Music volume",
+                                value = musicVolume,
+                                valueRange = 0f..1f,
+                                onValueChange = { musicVolume = it },
+                                valueText = "${(musicVolume * 100).roundToInt()}%"
+                            )
+                            LabeledSlider(
+                                label = "Music fade in",
+                                value = musicFadeInMs.toFloat(),
+                                valueRange = 0f..3000f,
+                                onValueChange = { musicFadeInMs = it.toLong() },
+                                valueText = "${musicFadeInMs} ms"
+                            )
+                            LabeledSlider(
+                                label = "Music fade out",
+                                value = musicFadeOutMs.toFloat(),
+                                valueRange = 0f..3000f,
+                                onValueChange = { musicFadeOutMs = it.toLong() },
+                                valueText = "${musicFadeOutMs} ms"
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            SectionLabel("Voiceover")
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Record from the current playhead position in the video timeline. Microphone audio is recorded as AAC/M4A and mixed into the exported MP4. In-app preview plays the original video audio; use Play to audition the music track and recordings.",
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            if (isRecording) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(AppCard)
+                                        .padding(10.dp)
+                                ) {
+                                    Text(
+                                        text = "Recording voiceover… starts at ${MediaUtils.formatTimeMs(recordingStartMs)}",
+                                        color = AccentPink,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    ActionButton(
+                                        text = "Stop & save voiceover",
+                                        primary = true,
+                                        onClick = { stopRecordingAndSave() }
+                                    )
+                                }
+                            } else {
+                                ActionButton(
+                                    text = "Record voiceover (from playhead)",
+                                    primary = true,
+                                    onClick = { requestOrStartRecording() }
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            LabeledSlider(
+                                label = "Voiceover volume",
+                                value = voiceVolume,
+                                valueRange = 0f..1f,
+                                onValueChange = { voiceVolume = it },
+                                valueText = "${(voiceVolume * 100).roundToInt()}%"
+                            )
+                            if (voiceClips.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                voiceClips.forEachIndexed { index, clip ->
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 4.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(AppCard)
+                                            .padding(10.dp)
+                                    ) {
+                                        Text(
+                                            text = "${clip.label} • ${MediaUtils.formatTimeMs(clip.durationMs)} • starts ${MediaUtils.formatTimeMs(clip.startMs)}",
+                                            color = TextPrimary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            ActionButton(
+                                                text = if (playingAudioPath == clip.path) "Stop" else "Play",
+                                                onClick = { toggleAudioPreview(clip.path) }
+                                            )
+                                            ActionButton(
+                                                text = "Start = playhead",
+                                                onClick = {
+                                                    if (index in voiceClips.indices) {
+                                                        voiceClips[index] = voiceClips[index].copy(
+                                                            startMs = currentMs.coerceAtLeast(0L)
+                                                        )
+                                                    }
+                                                }
+                                            )
+                                            ActionButton(
+                                                text = "Delete",
+                                                onClick = {
+                                                    if (playingAudioPath == clip.path) stopAudioPreview()
+                                                    if (index in voiceClips.indices) {
+                                                        voiceClips.removeAt(index)
+                                                    }
+                                                    try {
+                                                        File(clip.path).delete()
+                                                    } catch (_: Throwable) {
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             Spacer(modifier = Modifier.height(20.dp))
                         }
                     }
@@ -1048,4 +1562,5 @@ private const val VID_TAB_ADD = "add"
 private const val VID_TAB_EDIT = "edit"
 private const val VID_TAB_TIMELINE = "timeline"
 private const val VID_TAB_FILTERS = "filters"
+private const val VID_TAB_AUDIO = "audio"
 private const val VID_TAB_SPEED = "speed"
