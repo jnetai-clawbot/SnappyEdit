@@ -18,6 +18,8 @@ data class FilterSettings(
     val structure: Float = 0f,
     val blur: Float = 0f,
     val grain: Float = 0f,
+    val beautify: Float = 0f,
+    val cartoon: Float = 0f,
     val preset: String = PRESET_ORIGINAL
 ) {
     val isIdentity: Boolean
@@ -28,7 +30,7 @@ data class FilterSettings(
         get() = brightness != 0f || contrast != 0f || saturation != 0f || hue != 0f ||
             warmth != 0f || exposure != 0f || highlights != 0f || shadows != 0f ||
             vibrance != 0f || tint != 0f || sharpness != 0f || structure != 0f ||
-            blur != 0f || grain != 0f
+            blur != 0f || grain != 0f || beautify != 0f || cartoon != 0f
 
     /** True for adjustments supported by the real-time video colour matrix. */
     val hasVideoMatrixAdjustments: Boolean
@@ -51,6 +53,8 @@ data class FilterSettings(
         put("structure", structure.toDouble())
         put("blur", blur.toDouble())
         put("grain", grain.toDouble())
+        put("beautify", beautify.toDouble())
+        put("cartoon", cartoon.toDouble())
         put("preset", preset)
     }
 
@@ -71,11 +75,13 @@ data class FilterSettings(
         const val PRESET_HDR = "HDR"
         const val PRESET_FILM = "Film"
         const val PRESET_MONO = "Mono"
+        const val PRESET_BEAUTIFY = "Beautify"
+        const val PRESET_CARTOON = "Cartoon"
 
         val presetNames = listOf(
             PRESET_ORIGINAL, PRESET_VIVID, PRESET_POP, PRESET_BW, PRESET_NOIR, PRESET_WARM,
             PRESET_COOL, PRESET_FADED, PRESET_DRAMATIC, PRESET_VINTAGE, PRESET_SEPIA, PRESET_RETRO,
-            PRESET_GLOW, PRESET_HDR, PRESET_FILM, PRESET_MONO
+            PRESET_GLOW, PRESET_HDR, PRESET_FILM, PRESET_MONO, PRESET_BEAUTIFY, PRESET_CARTOON
         )
 
         fun preset(name: String): FilterSettings = when (name) {
@@ -134,6 +140,13 @@ data class FilterSettings(
             PRESET_MONO -> FilterSettings(
                 saturation = -1f, contrast = 0.2f, grain = 0.15f, structure = 0.15f, preset = name
             )
+            PRESET_BEAUTIFY -> FilterSettings(
+                beautify = 0.72f, warmth = 0.08f, brightness = 0.04f, shadows = 0.18f,
+                saturation = 0.06f, vignette = 0.12f, preset = name
+            )
+            PRESET_CARTOON -> FilterSettings(
+                cartoon = 0.85f, contrast = 0.08f, saturation = 0.15f, preset = name
+            )
             else -> FilterSettings(preset = PRESET_ORIGINAL)
         }
 
@@ -155,6 +168,8 @@ data class FilterSettings(
                 structure = obj.optDouble("structure", 0.0).toFloat().coerceIn(0f, 1f),
                 blur = obj.optDouble("blur", 0.0).toFloat().coerceIn(0f, 1f),
                 grain = obj.optDouble("grain", 0.0).toFloat().coerceIn(0f, 1f),
+                beautify = obj.optDouble("beautify", 0.0).toFloat().coerceIn(0f, 1f),
+                cartoon = obj.optDouble("cartoon", 0.0).toFloat().coerceIn(0f, 1f),
                 preset = obj.optString("preset", PRESET_ORIGINAL)
             )
         }
@@ -446,6 +461,12 @@ data class GeometrySettings(
         }
     }
 }
+
+data class HealSpot(
+    val x: Float,
+    val y: Float,
+    val radius: Float
+)
 
 data class SlideshowSettings(
     val slideDurationMs: Long = 2000L,

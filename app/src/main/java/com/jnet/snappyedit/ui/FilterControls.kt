@@ -148,6 +148,20 @@ fun FilterSliders(
                 onValueChange = { onChange(filter.copy(grain = it, preset = "Custom")) },
                 valueText = pct(filter.grain)
             )
+            LabeledSlider(
+                label = "Beautify (glamour glow)",
+                value = filter.beautify,
+                valueRange = 0f..1f,
+                onValueChange = { onChange(filter.copy(beautify = it, preset = "Custom")) },
+                valueText = pct(filter.beautify)
+            )
+            LabeledSlider(
+                label = "Cartoonify",
+                value = filter.cartoon,
+                valueRange = 0f..1f,
+                onValueChange = { onChange(filter.copy(cartoon = it, preset = "Custom")) },
+                valueText = pct(filter.cartoon)
+            )
         }
         LabeledSlider(
             label = "Vignette",
@@ -160,7 +174,7 @@ fun FilterSliders(
         if (!extended) {
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Video export applies exposure, brightness, contrast, saturation, vibrance, warmth, tint, hue and vignette. Highlights, shadows, sharpness, structure, blur and grain are photo-only tools.",
+                text = "Video export applies exposure, brightness, contrast, saturation, vibrance, warmth, tint, hue and vignette. Highlights, shadows, sharpness, structure, blur, grain, beautify and cartoon are photo-only tools.",
                 color = TextSecondary,
                 fontSize = 11.sp
             )

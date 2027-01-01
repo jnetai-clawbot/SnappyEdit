@@ -44,12 +44,15 @@ import com.jnet.snappyedit.media.MediaUtils
 import com.jnet.snappyedit.model.CropRatios
 import com.jnet.snappyedit.model.FilterSettings
 import com.jnet.snappyedit.model.GeometrySettings
+import com.jnet.snappyedit.model.HealSpot
 import com.jnet.snappyedit.model.OverlayItem
 import com.jnet.snappyedit.model.OverlayKind
 import com.jnet.snappyedit.model.RecolorSettings
 import com.jnet.snappyedit.render.Geometry
+import com.jnet.snappyedit.render.HealProcessor
 import com.jnet.snappyedit.render.ImageEffects
 import com.jnet.snappyedit.render.OverlayRenderer
+import com.jnet.snappyedit.ui.theme.AccentCyan
 import com.jnet.snappyedit.ui.theme.AccentPink
 import com.jnet.snappyedit.ui.theme.AppBackground
 import com.jnet.snappyedit.ui.theme.AppSurface
@@ -62,6 +65,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
@@ -92,6 +96,8 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
     var resultUri by remember { mutableStateOf<Uri?>(null) }
     var showTargetColors by remember { mutableStateOf(false) }
     var showReplaceColors by remember { mutableStateOf(false) }
+    val healSpots = remember { mutableStateListOf<HealSpot>() }
+    var healBrush by remember { mutableStateOf(0.02f) }
 
     LaunchedEffect(filter) { SettingsStore.saveFilter(filter) }
     LaunchedEffect(recolor) { SettingsStore.saveRecolor(recolor) }
@@ -153,19 +159,29 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
         geometry.cropRight,
         geometry.cropBottom,
         filter,
-        recolor
+        recolor,
+        healSpots.toList()
     ) {
         val ori = orientedPreview ?: return@LaunchedEffect
         delay(90)
+        val spotsSnapshot = healSpots.toList()
         val result = withContext(Dispatchers.Default) {
             try {
                 val cropped = Geometry.applyCrop(ori, geometry)
                 val proc = ImageEffects.processImage(cropped, filter)
                 val rec = ImageEffects.applyRecolor(proc, recolor)
-                val scaled = ImageEffects.scaleCopy(rec, 1200)
-                if (rec !== scaled && rec !== ori) rec.recycle()
-                if (proc !== rec && proc !== ori && proc !== scaled) proc.recycle()
-                if (cropped !== ori && cropped !== proc && cropped !== rec && cropped !== scaled) {
+                val healed = if (spotsSnapshot.isNotEmpty()) {
+                    HealProcessor.apply(rec, spotsSnapshot)
+                } else {
+                    rec
+                }
+                val scaled = ImageEffects.scaleCopy(healed, 1200)
+                if (healed !== scaled && healed !== ori) healed.recycle()
+                if (rec !== healed && rec !== ori && rec !== scaled) rec.recycle()
+                if (proc !== rec && proc !== ori && proc !== scaled && proc !== healed) proc.recycle()
+                if (cropped !== ori && cropped !== proc && cropped !== rec &&
+                    cropped !== healed && cropped !== scaled
+                ) {
                     cropped.recycle()
                 }
                 scaled
@@ -295,6 +311,13 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                             if (cur !== src) cur.recycle()
                             cur = recolored
                         }
+                        if (healSpots.isNotEmpty()) {
+                            val healed = HealProcessor.apply(cur, healSpots.toList())
+                            if (healed !== cur) {
+                                if (cur !== src) cur.recycle()
+                                cur = healed
+                            }
+                        }
                         val composed = OverlayRenderer.renderToBitmap(
                             cur, filter, overlays.toList(), null
                         )
@@ -396,6 +419,16 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                             modifier = canvasModifier,
                             onChange = { rect -> geometry = Geometry.withRect(geometry, rect) }
                         )
+                    } else if (tab == TAB_HEAL) {
+                        val healBitmap = processedPreview ?: orientedPreview ?: bmp
+                        HealCanvas(
+                            bitmap = healBitmap,
+                            spots = healSpots.toList(),
+                            brushRadius = healBrush,
+                            modifier = canvasModifier,
+                            aspectRatio = displayAspect,
+                            onAddSpot = { x, y, r -> healSpots.add(HealSpot(x, y, r)) }
+                        )
                     } else {
                         val displayBitmap = processedPreview ?: orientedPreview ?: bmp
                         OverlayCanvas(
@@ -435,12 +468,13 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                     TAB_ADD to "Add",
                     TAB_EDIT to "Edit",
                     TAB_CROP to "Crop/Rotate",
+                    TAB_HEAL to "Heal",
                     TAB_FILTERS to "Filters",
                     TAB_RECOLOUR to "Recolour"
                 ),
                 selected = tab,
                 onSelect = { newTab ->
-                    if (newTab == TAB_CROP) selectedId = null
+                    if (newTab == TAB_CROP || newTab == TAB_HEAL) selectedId = null
                     tab = newTab
                 }
             )
@@ -551,6 +585,64 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                                 fontSize = 11.sp
                             )
                             Spacer(modifier = Modifier.height(10.dp))
+                            SectionLabel("Fine adjust crop")
+                            Spacer(modifier = Modifier.height(6.dp))
+                            val cropW = (geometry.cropRight - geometry.cropLeft).coerceAtLeast(0.05f)
+                            val cropH = (geometry.cropBottom - geometry.cropTop).coerceAtLeast(0.05f)
+                            LabeledSlider(
+                                label = "Crop left edge",
+                                value = geometry.cropLeft,
+                                valueRange = 0f..(geometry.cropRight - 0.05f).coerceAtLeast(0.001f),
+                                onValueChange = { v ->
+                                    geometry = geometry.copy(
+                                        cropLeft = v.coerceIn(0f, (geometry.cropRight - 0.05f).coerceAtLeast(0f)),
+                                        cropRatio = CropRatios.FREE
+                                    )
+                                },
+                                valueText = "${(geometry.cropLeft * 100).roundToInt()}%"
+                            )
+                            LabeledSlider(
+                                label = "Crop right edge",
+                                value = geometry.cropRight,
+                                valueRange = (geometry.cropLeft + 0.05f).coerceAtMost(1f)..1f,
+                                onValueChange = { v ->
+                                    geometry = geometry.copy(
+                                        cropRight = v.coerceIn((geometry.cropLeft + 0.05f).coerceAtMost(1f), 1f),
+                                        cropRatio = CropRatios.FREE
+                                    )
+                                },
+                                valueText = "${(geometry.cropRight * 100).roundToInt()}%"
+                            )
+                            LabeledSlider(
+                                label = "Crop top edge",
+                                value = geometry.cropTop,
+                                valueRange = 0f..(geometry.cropBottom - 0.05f).coerceAtLeast(0.001f),
+                                onValueChange = { v ->
+                                    geometry = geometry.copy(
+                                        cropTop = v.coerceIn(0f, (geometry.cropBottom - 0.05f).coerceAtLeast(0f)),
+                                        cropRatio = CropRatios.FREE
+                                    )
+                                },
+                                valueText = "${(geometry.cropTop * 100).roundToInt()}%"
+                            )
+                            LabeledSlider(
+                                label = "Crop bottom edge",
+                                value = geometry.cropBottom,
+                                valueRange = (geometry.cropTop + 0.05f).coerceAtMost(1f)..1f,
+                                onValueChange = { v ->
+                                    geometry = geometry.copy(
+                                        cropBottom = v.coerceIn((geometry.cropTop + 0.05f).coerceAtMost(1f), 1f),
+                                        cropRatio = CropRatios.FREE
+                                    )
+                                },
+                                valueText = "${(geometry.cropBottom * 100).roundToInt()}%"
+                            )
+                            Text(
+                                text = "Crop width ${(cropW * 100).roundToInt()}% × height ${(cropH * 100).roundToInt()}% — sliders give precise control when dragging.",
+                                color = TextSecondary,
+                                fontSize = 10.sp
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
                             SectionLabel("Resize uploaded image (on export)")
                             Spacer(modifier = Modifier.height(6.dp))
                             ChipRow(
@@ -595,6 +687,54 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
                                     onClick = { tab = TAB_ADD }
                                 )
                             }
+                            Spacer(modifier = Modifier.height(20.dp))
+                        }
+                    }
+                    TAB_HEAL -> {
+                        Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                            SectionLabel("Heal / blemish remover")
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Tap or drag over a blemish, spot, pimple, scratch or small unwanted object to select it. Each spot clones surrounding texture from the ring around it and feathers the edge for a natural touch-up. You can paint several spots along a line by dragging. Spots are applied in the live preview and in the exported photo.",
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            LabeledSlider(
+                                label = "Brush size",
+                                value = healBrush,
+                                valueRange = 0.005f..0.08f,
+                                onValueChange = { healBrush = it },
+                                valueText = "${(healBrush * 100).roundToInt()}% of short side"
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                ActionButton(
+                                    text = "Undo last spot",
+                                    enabled = healSpots.isNotEmpty(),
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        if (healSpots.isNotEmpty()) {
+                                            healSpots.removeAt(healSpots.lastIndex)
+                                        }
+                                    }
+                                )
+                                ActionButton(
+                                    text = "Clear all spots",
+                                    enabled = healSpots.isNotEmpty(),
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { healSpots.clear() }
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "${healSpots.size} heal spot(s) placed. Circle outlines are only shown while the Heal tab is open; the healed result stays in the photo preview and export.",
+                                color = AccentCyan,
+                                fontSize = 11.sp
+                            )
                             Spacer(modifier = Modifier.height(20.dp))
                         }
                     }
@@ -719,5 +859,6 @@ fun ImageEditorScreen(uri: Uri, onBack: () -> Unit) {
 private const val TAB_ADD = "add"
 private const val TAB_EDIT = "edit"
 private const val TAB_CROP = "crop"
+private const val TAB_HEAL = "heal"
 private const val TAB_FILTERS = "filters"
 private const val TAB_RECOLOUR = "recolour"

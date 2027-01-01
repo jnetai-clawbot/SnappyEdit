@@ -146,3 +146,23 @@ Snappy Edit — change log
   53172542135 both succeeded; apk/SnappyEdit.apk and Backup/SnappyEdit-v1.3.1.apk updated.)
 - v1.3.2 build run 53172840933 and release run succeeded; release asset copied to apk/SnappyEdit.apk
   and Backup/SnappyEdit-v1.3.2.apk (earlier backups untouched).
+
+2027-01-01  v1.4.0  Easier crop, keep screen on, heal/blemish remover, beautify & cartoonify
+- Crop tool made much easier to adjust: CropCanvas rewritten with generous touch targets (56dp
+  corners, 44dp edges), new edge-midpoint handles (4 corners + 4 edges), drag anywhere inside or
+  outside the crop box to move it, larger high-contrast handles with pink corner dots/cyan edge dots,
+  hit tolerances scale down for small crop boxes so move still works. Added Geometry.adjustEdge
+  (ratio-aware). Added Crop left/right/top/bottom fine-adjust sliders in the Crop/Rotate panel and
+  crop size readout; manual slider edits switch ratio to Free.
+- Prevent screen saver / lock screen while using the app: MainActivity adds
+  WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.
+- Added Heal tab (magic blemish remover): HealCanvas shows the photo and lets users tap/drag to
+  paint heal spots with adjustable brush size (0.5-8% of short side), interpolated stroke spots,
+  visible circle outlines, Undo last spot / Clear all spots. HealProcessor clones ring texture
+  inward (mirrored across the circular boundary, bilinear sampling, feathered edge) and is applied
+  in the live preview and full-resolution export.
+- Added Beautify effect (glamour glow / skin softening: blurred blend + warm lift + screen glow)
+  and Cartoonify effect (smoothing, colour posterisation, luminance edge outlines, strength blend)
+  to FilterSettings JSON, presets ("Beautify", "Cartoon"), processImage pipeline and shared
+  FilterSliders (photo/GIF); B&W/Noir etc presets list now includes 18 looks.
+- Version 1.4.0 / versionCode 9; v1.3.2 backup retained.

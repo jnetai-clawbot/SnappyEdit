@@ -7,7 +7,7 @@ Snappy Edit is a dark-themed, professional Android image, GIF and video editor t
 
 ## Features
 
-- **Photo editor** — edit the uploaded image itself: crop (corner handles + aspect ratio lock), rotate left/right, flip horizontal/vertical, straighten (-45°..45°), export resize (720/1080/1440/2048/4096 px), pinch-zoom/pan preview with double-tap reset, selective recolour, and advanced tuning: exposure, brightness, contrast, highlights, shadows, saturation, vibrance, warmth, tint, hue, sharpness, structure (local contrast), blur/soften, film grain and vignette. 16 filter looks/presets (Vivid, Pop, B&W, Noir, Dramatic, Vintage, Sepia, Retro, Glow, HDR, Film, Mono, etc.).
+- **Photo editor** — edit the uploaded image itself: crop (large corner + edge handles, drag-anywhere move, aspect-ratio lock and fine-adjust sliders), rotate left/right, flip horizontal/vertical, straighten (-45°..45°), export resize (720/1080/1440/2048/4096 px), pinch-zoom/pan preview with double-tap reset, selective recolour, **Heal / blemish remover** (tap/drag spot selection with adjustable brush, undo/clear, texture-cloning feather heal), **Beautify** glamour-glow / skin-softening, **Cartoonify** (smoothing + posterised colours + dark outlines), and advanced tuning: exposure, brightness, contrast, highlights, shadows, saturation, vibrance, warmth, tint, hue, sharpness, structure (local contrast), blur/soften, film grain and vignette. 16 filter looks/presets (Vivid, Pop, B&W, Noir, Dramatic, Vintage, Sepia, Retro, Glow, HDR, Film, Mono, etc.).
 - **Text, emoji, stickers & image layers** — unlimited overlays with drag-to-move (no need to open options first), one-finger corner-handle resize, two-finger pinch resize/rotate, size/opacity/rotation/position sliders, animations, full HSV/alpha/hex/preset colour picker, an **OK** button to close options and return to free editing, built-in sticker pack + custom PNG/JPG/WEBP upload, emoji picker, the reference-style Telegram circle badge (default text “Text Here!”), and **add-image overlays** so extra photos can be layered over the main image/video/slideshow.
 - **Video editor** — preview player with timeline, overlays (text, emoji, stickers, image layers) with start/end times, drag/resize/rotate on video preview, timeline bars you can select, move and trim-time, trim start/end, speed change (0.25x–4x with audio), filters, selective recolour shader and overlay animations.
 - **Video snapshot** — a **Snapshot** button in the video editor top bar saves the exact frame at the current playhead as a JPEG in `Download/SnappyEdit/` (video content only, no UI or margins), with the current video filters, recolour and active overlays rendered at that timestamp.
@@ -20,6 +20,7 @@ Snappy Edit is a dark-themed, professional Android image, GIF and video editor t
 - **Diagnostics** — permanent error handling: every failure has a stable diagnostic code, timestamp, detailed debug output and stack trace written to logcat and a rotating log file, plus an in-app Diagnostics screen.
 - **Compatibility** — Android 8.0+ (API 26+), Samsung Galaxy S8 and newer, Google Pixel 6 and newer.
 - Exports are saved to `Download/SnappyEdit/` (alias Downloads).
+- The screen stays awake while the app is open (no screensaver/lock during editing).
 
 ## Build & release
 

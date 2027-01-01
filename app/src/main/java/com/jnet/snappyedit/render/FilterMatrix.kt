@@ -317,6 +317,14 @@ object ImageEffects {
             pixels = boxBlur(pixels, w, h, radius)
         }
 
+        if (filter.beautify > 0.002f) {
+            pixels = applyBeautify(pixels, w, h, filter.beautify.coerceIn(0f, 1f))
+        }
+
+        if (filter.cartoon > 0.002f) {
+            pixels = applyCartoonify(pixels, w, h, filter.cartoon.coerceIn(0f, 1f))
+        }
+
         if (filter.sharpness > 0.002f) {
             val radius = max(1, (minDim * 0.0015f).roundToInt())
             val blurred = boxBlur(pixels, w, h, radius)
@@ -353,6 +361,105 @@ object ImageEffects {
 
     /** Backwards-compatible alias used by older call sites. */
     fun applyFilter(src: Bitmap, filter: FilterSettings): Bitmap = processImage(src, filter)
+
+    /**
+     * Glamour-glow style skin softening: blends with a soft blurred copy, adds a gentle warm lift
+     * and a low-strength screen glow (similar to Snapseed's Glamour Glow / Portrait).
+     */
+    private fun applyBeautify(pixels: IntArray, w: Int, h: Int, strength: Float): IntArray {
+        val minDim = min(w, h).coerceAtLeast(1)
+        val radius = (minDim * (0.010f + 0.012f * strength)).roundToInt()
+            .coerceIn(1, 28)
+        val blurred = boxBlur(pixels, w, h, radius)
+        val smooth = 0.42f * strength
+        val glow = 0.5f * strength
+        val warmR = 1f + 0.05f * strength
+        val warmB = 1f - 0.04f * strength
+        val out = IntArray(pixels.size)
+        for (i in pixels.indices) {
+            val p = pixels[i]
+            val b = blurred[i]
+            val r0 = channel(p, 16).toFloat()
+            val g0 = channel(p, 8).toFloat()
+            val b0 = channel(p, 0).toFloat()
+            val br = channel(b, 16).toFloat()
+            val bg = channel(b, 8).toFloat()
+            val bb = channel(b, 0).toFloat()
+            var r = r0 * (1f - smooth) + br * smooth
+            var g = g0 * (1f - smooth) + bg * smooth
+            var bl = b0 * (1f - smooth) + bb * smooth
+            r = (r * warmR).coerceIn(0f, 255f)
+            g = g.coerceIn(0f, 255f)
+            bl = (bl * warmB).coerceIn(0f, 255f)
+            // Soft screen glow using the blurred luminance
+            val gr = (br * glow).coerceIn(0f, 255f)
+            val gg = (bg * glow).coerceIn(0f, 255f)
+            val gb = (bb * glow).coerceIn(0f, 255f)
+            r = 255f - (255f - r) * (255f - gr) / 255f
+            g = 255f - (255f - g) * (255f - gg) / 255f
+            bl = 255f - (255f - bl) * (255f - gb) / 255f
+            val ir = r.roundToInt().coerceIn(0, 255)
+            val ig = g.roundToInt().coerceIn(0, 255)
+            val ib = bl.roundToInt().coerceIn(0, 255)
+            out[i] = (p and 0xFF000000.toInt()) or (ir shl 16) or (ig shl 8) or ib
+        }
+        return out
+    }
+
+    /**
+     * Comic / cartoon filter: smooths flat areas, posterises colours into a small number of levels
+     * and draws dark outlines from luminance edges. [strength] blends between original and result.
+     */
+    private fun applyCartoonify(pixels: IntArray, w: Int, h: Int, strength: Float): IntArray {
+        val minDim = min(w, h).coerceAtLeast(1)
+        val smoothRadius = (minDim * (0.0025f + 0.004f * strength)).roundToInt()
+            .coerceIn(1, 14)
+        val smooth = boxBlur(pixels, w, h, smoothRadius)
+        val levels = maxOf(3, (7 - (3.2f * strength).roundToInt()))
+        val denom = (levels - 1).coerceAtLeast(1)
+        val edgeThreshold = 46f - 16f * strength
+        val edgeRange = 52f
+        val edgeStrength = 0.85f + 0.12f * strength
+        val lum = IntArray(w * h)
+        for (i in smooth.indices) {
+            val p = smooth[i]
+            lum[i] = ((channel(p, 16) * 299 + channel(p, 8) * 587 + channel(p, 0) * 114) / 1000)
+        }
+        val out = IntArray(pixels.size)
+        for (y in 0 until h) {
+            val ym = (y - 1).coerceAtLeast(0)
+            val yp = (y + 1).coerceAtMost(h - 1)
+            val row = y * w
+            for (x in 0 until w) {
+                val xm = (x - 1).coerceAtLeast(0)
+                val xp = (x + 1).coerceAtMost(w - 1)
+                val gx = (lum[row + xp] - lum[row + xm]).toFloat()
+                val gy = (lum[yp * w + x] - lum[ym * w + x]).toFloat()
+                val mag = sqrt(gx * gx + gy * gy)
+                val edgeFactor = ((mag - edgeThreshold) / edgeRange).coerceIn(0f, 1f) * edgeStrength
+                val p = smooth[row + x]
+                val r = channel(p, 16)
+                val g = channel(p, 8)
+                val b = channel(p, 0)
+                val qr = ((r * denom + 127) / 255) * 255 / denom
+                val qg = ((g * denom + 127) / 255) * 255 / denom
+                val qb = ((b * denom + 127) / 255) * 255 / denom
+                val darken = 1f - edgeFactor
+                val cr = (qr * darken).roundToInt().coerceIn(0, 255)
+                val cg = (qg * darken).roundToInt().coerceIn(0, 255)
+                val cb = (qb * darken).roundToInt().coerceIn(0, 255)
+                val orig = pixels[row + x]
+                val or = channel(orig, 16)
+                val og = channel(orig, 8)
+                val ob = channel(orig, 0)
+                val nr = (or * (1f - strength) + cr * strength).roundToInt().coerceIn(0, 255)
+                val ng = (og * (1f - strength) + cg * strength).roundToInt().coerceIn(0, 255)
+                val nb = (ob * (1f - strength) + cb * strength).roundToInt().coerceIn(0, 255)
+                out[row + x] = (orig and 0xFF000000.toInt()) or (nr shl 16) or (ng shl 8) or nb
+            }
+        }
+        return out
+    }
 
     private fun boxBlur(pixels: IntArray, w: Int, h: Int, radius: Int): IntArray {
         if (radius <= 0) return pixels

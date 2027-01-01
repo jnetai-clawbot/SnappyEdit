@@ -119,6 +119,92 @@ object Geometry {
     }
 
     /**
+     * Adjusts one crop edge (0 = left, 1 = right, 2 = top, 3 = bottom). When a pixel [ratio] is
+     * supplied the crop shape stays locked to that aspect ratio, anchored on the opposite edge and
+     * centred on the other axis.
+     */
+    fun adjustEdge(
+        rect: FloatArray,
+        edge: Int,
+        newX: Float,
+        newY: Float,
+        imageAspect: Float,
+        ratio: Float?
+    ): FloatArray {
+        val l = rect[0]
+        val t = rect[1]
+        val r = rect[2]
+        val b = rect[3]
+        if (ratio == null || ratio <= 0f || imageAspect <= 0f) {
+            return when (edge) {
+                0 -> {
+                    val nl = newX.coerceIn(0f, (r - MIN_CROP).coerceAtLeast(0f))
+                    floatArrayOf(nl, t, r, b)
+                }
+                1 -> {
+                    val nr = newX.coerceIn((l + MIN_CROP).coerceAtMost(1f), 1f)
+                    floatArrayOf(l, t, nr, b)
+                }
+                2 -> {
+                    val nt = newY.coerceIn(0f, (b - MIN_CROP).coerceAtLeast(0f))
+                    floatArrayOf(l, nt, r, b)
+                }
+                else -> {
+                    val nb = newY.coerceIn((t + MIN_CROP).coerceAtMost(1f), 1f)
+                    floatArrayOf(l, t, r, nb)
+                }
+            }
+        }
+        val k = (ratio / imageAspect).coerceAtLeast(0.001f)
+        return when (edge) {
+            0, 1 -> {
+                val anchorX = if (edge == 0) r else l
+                val desiredW = if (edge == 0) anchorX - newX else newX - anchorX
+                val centerY = (t + b) / 2f
+                val maxH = 2f * min(centerY, 1f - centerY)
+                val boundW = if (edge == 0) anchorX else 1f - anchorX
+                val maxW = min(boundW, maxH * k).coerceAtLeast(0.0001f)
+                var w = desiredW.coerceIn(min(MIN_CROP, maxW), maxW)
+                var h = w / k
+                if (h < MIN_CROP) {
+                    h = min(MIN_CROP, maxH)
+                    w = h * k
+                }
+                val x1 = if (edge == 0) anchorX - w else anchorX
+                val x2 = if (edge == 0) anchorX else anchorX + w
+                floatArrayOf(
+                    x1.coerceIn(0f, 1f),
+                    (centerY - h / 2f).coerceIn(0f, 1f),
+                    x2.coerceIn(0f, 1f),
+                    (centerY + h / 2f).coerceIn(0f, 1f)
+                )
+            }
+            else -> {
+                val anchorY = if (edge == 2) b else t
+                val desiredH = if (edge == 2) anchorY - newY else newY - anchorY
+                val centerX = (l + r) / 2f
+                val maxW = 2f * min(centerX, 1f - centerX)
+                val boundH = if (edge == 2) anchorY else 1f - anchorY
+                val maxH = min(boundH, maxW / k).coerceAtLeast(0.0001f)
+                var h = desiredH.coerceIn(min(MIN_CROP, maxH), maxH)
+                var w = h * k
+                if (w < MIN_CROP) {
+                    w = min(MIN_CROP, maxW)
+                    h = w / k
+                }
+                val y1 = if (edge == 2) anchorY - h else anchorY
+                val y2 = if (edge == 2) anchorY else anchorY + h
+                floatArrayOf(
+                    (centerX - w / 2f).coerceIn(0f, 1f),
+                    y1.coerceIn(0f, 1f),
+                    (centerX + w / 2f).coerceIn(0f, 1f),
+                    y2.coerceIn(0f, 1f)
+                )
+            }
+        }
+    }
+
+    /**
      * Moves one crop corner while keeping the opposite corner anchored. If [ratio] (pixel width /
      * height) is non-null the crop shape is locked to that aspect ratio.
      */
