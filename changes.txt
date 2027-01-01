@@ -213,3 +213,5 @@ Snappy Edit — change log
   slideshow, video, frame, watermark). New SettingsStore.exportAllJson/importAllJson with
   diagnostic logging; Profile now carries frame + watermark JSON.
 - Version 1.5.0 / versionCode 11; v1.4.1 backup retained.
+- v1.5.0 build run 53205844152 and release run succeeded; release asset copied to apk/SnappyEdit.apk
+  and Backup/SnappyEdit-v1.5.0.apk (earlier backups untouched).
